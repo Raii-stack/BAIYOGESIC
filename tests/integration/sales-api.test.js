@@ -494,3 +494,91 @@ describe('Issue #74: Payment recording and balance persistence', () => {
     expect(sql).toMatch(/ALTER VIEW public\.sales_balance_view\s+SET \(security_invoker = true\)/i);
   });
 });
+
+describe('[S4-TST-01] Sales Transactions & Unit Price-as-of-Date Integration', () => {
+  const { calculateLineTotal, calculateOrderTotals } = require('../../lib/sales-calculations');
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    activePool = createSalesMockDb().pool;
+  });
+
+  it('creates a single-line sale using the historical price effective as of salesdate', async () => {
+    // P0001 has 10.00 (2026-01-01) and 13.75 (2026-09-01)
+    const beforeChange = await invokeProtected(
+      requirePermission('Sales', 'edit'),
+      createSale,
+      {
+        body: {
+          custno: 'C0001',
+          empno: '00005',
+          salesdate: '2026-05-15',
+          lines: [{ prodcode: 'P0001', quantity: 3 }]
+        },
+        user: { email: 'admin@hope.inc', role: 'admin' }
+      }
+    );
+    expect(beforeChange.statusCode).toBe(201);
+    expect(beforeChange.body.data.sale.subtotal).toBe(30);
+
+    const afterChange = await invokeProtected(
+      requirePermission('Sales', 'edit'),
+      createSale,
+      {
+        body: {
+          custno: 'C0001',
+          empno: '00005',
+          salesdate: '2026-09-15',
+          lines: [{ prodcode: 'P0001', quantity: 3 }]
+        },
+        user: { email: 'admin@hope.inc', role: 'admin' }
+      }
+    );
+    expect(afterChange.statusCode).toBe(201);
+    expect(afterChange.body.data.sale.subtotal).toBe(41.25);
+  });
+
+  it('rejects invalid product codes on POST /api/sales and pre-catalog dates on price-lookup', async () => {
+    const invalidProdRes = await invokeProtected(
+      requirePermission('Sales', 'edit'),
+      createSale,
+      {
+        body: {
+          custno: 'C0001',
+          empno: '00005',
+          salesdate: '2026-10-15',
+          lines: [{ prodcode: 'NOPE99', quantity: 2 }]
+        },
+        user: { email: 'admin@hope.inc', role: 'admin' }
+      }
+    );
+    expect(invalidProdRes.statusCode).toBeGreaterThanOrEqual(400);
+    expect(invalidProdRes.body.success).toBe(false);
+
+    const noPriceRes = await invokeProtected(
+      requirePermission('Sales', 'view'),
+      lookupProductPrice,
+      {
+        params: {},
+        query: { prodcode: 'P0001', salesdate: '2025-12-31' },
+        user: { email: 'admin@hope.inc', role: 'admin' }
+      }
+    );
+    expect(noPriceRes.statusCode).toBe(404);
+  });
+
+  it('validates line-item totals and 12% VAT calculations match backend formulas', () => {
+    const lines = [
+      { prodcode: 'P0001', quantity: 4, unitprice: 13.75, is_deleted: false },
+      { prodcode: 'P0002', quantity: 2, unitprice: 19.4, is_deleted: false }
+    ];
+    expect(calculateLineTotal(4, 13.75)).toBe(55);
+    expect(calculateLineTotal(2, 19.4)).toBe(38.8);
+
+    const totals = calculateOrderTotals(lines, [], 0.12);
+    expect(totals.subtotal).toBe(93.8);
+    expect(totals.tax).toBe(11.26);
+    expect(totals.totalAmount).toBe(105.06);
+    expect(totals.balance).toBe(105.06);
+  });
+});

@@ -111,3 +111,11 @@
 **Regression Date:** 2026-11-26 | **Tester:** @princenelson | **Suite:** `npm test`, `npm run test:unit`, `npm run lint`, `npm run verify:migrations`, `npm run build`
 
 No new Sprint 2 defects were discovered during full regression testing across auth, session, RBAC, CRM, and Inventory suites. `BUG-005` remains verified and resolved (`routes/auth-routes.test.js` and `lib/db-config.test.js` pass without a local `.env` secret file). See [S2-TST-05-06-test-report.md](S2-TST-05-06-test-report.md) for the full Sprint 2 QA Sign-off report.
+
+---
+
+# Sprint 3 Regression Log
+
+**Regression Date:** 2026-12-03 | **Tester:** @princenelson | **Suite:** `npm test`, `npm run test:unit`, `npm run lint`, `npm run verify:migrations`, `npm run build`
+
+No new Sprint 3 defects were discovered during full regression testing across Auth, CRM, Inventory, and HR modules (114 Vitest files / 817 tests passed; 15 Jest QA unit suites / 165 tests passed). See [S3-TST-05-06-test-report.md](S3-TST-05-06-test-report.md) for the Sprint 3 QA Sign-off report.

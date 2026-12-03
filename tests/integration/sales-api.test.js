@@ -494,3 +494,154 @@ describe('Issue #74: Payment recording and balance persistence', () => {
     expect(sql).toMatch(/ALTER VIEW public\.sales_balance_view\s+SET \(security_invoker = true\)/i);
   });
 });
+
+describe('[S4-TST-01] Sales Transactions & Unit Price-as-of-Date Integration', () => {
+  const { calculateLineTotal, calculateOrderTotals } = require('../../lib/sales-calculations');
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    activePool = createSalesMockDb().pool;
+  });
+
+  it('creates a single-line sale using the historical price effective as of salesdate', async () => {
+    // P0001 has 10.00 (2026-01-01) and 13.75 (2026-09-01)
+    const beforeChange = await invokeProtected(
+      requirePermission('Sales', 'edit'),
+      createSale,
+      {
+        body: {
+          custno: 'C0001',
+          empno: '00005',
+          salesdate: '2026-05-15',
+          lines: [{ prodcode: 'P0001', quantity: 3 }]
+        },
+        user: { email: 'admin@hope.inc', role: 'admin' }
+      }
+    );
+    expect(beforeChange.statusCode).toBe(201);
+    expect(beforeChange.body.data.sale.subtotal).toBe(30);
+
+    const afterChange = await invokeProtected(
+      requirePermission('Sales', 'edit'),
+      createSale,
+      {
+        body: {
+          custno: 'C0001',
+          empno: '00005',
+          salesdate: '2026-09-15',
+          lines: [{ prodcode: 'P0001', quantity: 3 }]
+        },
+        user: { email: 'admin@hope.inc', role: 'admin' }
+      }
+    );
+    expect(afterChange.statusCode).toBe(201);
+    expect(afterChange.body.data.sale.subtotal).toBe(41.25);
+  });
+
+  it('rejects invalid product codes on POST /api/sales and pre-catalog dates on price-lookup', async () => {
+    const invalidProdRes = await invokeProtected(
+      requirePermission('Sales', 'edit'),
+      createSale,
+      {
+        body: {
+          custno: 'C0001',
+          empno: '00005',
+          salesdate: '2026-10-15',
+          lines: [{ prodcode: 'NOPE99', quantity: 2 }]
+        },
+        user: { email: 'admin@hope.inc', role: 'admin' }
+      }
+    );
+    expect(invalidProdRes.statusCode).toBeGreaterThanOrEqual(400);
+    expect(invalidProdRes.body.success).toBe(false);
+
+    const noPriceRes = await invokeProtected(
+      requirePermission('Sales', 'view'),
+      lookupProductPrice,
+      {
+        params: {},
+        query: { prodcode: 'P0001', salesdate: '2025-12-31' },
+        user: { email: 'admin@hope.inc', role: 'admin' }
+      }
+    );
+    expect(noPriceRes.statusCode).toBe(404);
+  });
+
+  it('validates line-item totals and 12% VAT calculations match backend formulas', () => {
+    const lines = [
+      { prodcode: 'P0001', quantity: 4, unitprice: 13.75, is_deleted: false },
+      { prodcode: 'P0002', quantity: 2, unitprice: 19.4, is_deleted: false }
+    ];
+    expect(calculateLineTotal(4, 13.75)).toBe(55);
+    expect(calculateLineTotal(2, 19.4)).toBe(38.8);
+
+    const totals = calculateOrderTotals(lines, [], 0.12);
+    expect(totals.subtotal).toBe(93.8);
+    expect(totals.tax).toBe(11.26);
+    expect(totals.totalAmount).toBe(105.06);
+    expect(totals.balance).toBe(105.06);
+  });
+});
+
+describe('[S4-TST-02] Payment Processing & Transaction Balance Reductions', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    activePool = createSalesMockDb().pool;
+  });
+
+  it('reduces open balance on partial payment, marks Paid on full balance, and rejects overpayment/zero payment with 400', async () => {
+    // TR000002 has P0001 x 2 @ 10.00 (on 2026-10-02? Note: 2026-09-01 price is 13.75, so total = 27.50)
+    const partialRes = await invokeProtected(
+      requirePermission('Sales', 'edit'),
+      recordPayment,
+      {
+        params: { transno: 'TR000002' },
+        body: { amount: 10, paydate: '2026-10-05', payment_method: 'Cash' },
+        user: { email: 'admin@hope.inc', role: 'admin' }
+      }
+    );
+    expect(partialRes.statusCode).toBe(201);
+    expect(partialRes.body.data.sale.amountPaid).toBe(10);
+    expect(partialRes.body.data.sale.balance).toBe(17.5);
+    expect(partialRes.body.data.sale.paymentStatus).toBe('Partial');
+
+    // Overpayment (> 17.50) returns HTTP 400
+    const overpayRes = await invokeProtected(
+      requirePermission('Sales', 'edit'),
+      recordPayment,
+      {
+        params: { transno: 'TR000002' },
+        body: { amount: 18, paydate: '2026-10-06', payment_method: 'Cash' },
+        user: { email: 'admin@hope.inc', role: 'admin' }
+      }
+    );
+    expect(overpayRes.statusCode).toBe(400);
+    expect(overpayRes.body.error.message).toMatch(/exceed/i);
+
+    // Zero or negative payment returns HTTP 400
+    const zeroPayRes = await invokeProtected(
+      requirePermission('Sales', 'edit'),
+      recordPayment,
+      {
+        params: { transno: 'TR000002' },
+        body: { amount: 0, paydate: '2026-10-06', payment_method: 'Cash' },
+        user: { email: 'admin@hope.inc', role: 'admin' }
+      }
+    );
+    expect(zeroPayRes.statusCode).toBe(400);
+
+    // Exact remaining balance (17.50) transitions status to Paid and balance to 0
+    const fullRes = await invokeProtected(
+      requirePermission('Sales', 'edit'),
+      recordPayment,
+      {
+        params: { transno: 'TR000002' },
+        body: { amount: 17.5, paydate: '2026-10-07', payment_method: 'Check' },
+        user: { email: 'admin@hope.inc', role: 'admin' }
+      }
+    );
+    expect(fullRes.statusCode).toBe(201);
+    expect(fullRes.body.data.sale.balance).toBe(0);
+    expect(fullRes.body.data.sale.paymentStatus).toBe('Paid');
+  });
+});

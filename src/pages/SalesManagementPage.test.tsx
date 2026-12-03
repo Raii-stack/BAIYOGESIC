@@ -561,3 +561,58 @@ test("CreateSalePage supports quick-add product search, incrementing quantities,
     { prodcode: "P-003", quantity: 1, unitprice: 15 },
   ])
 })
+
+test("rejects overpayment with 400 error alert and marks transaction Paid when full balance is paid", async () => {
+  const user = userEvent.setup()
+  let currentPayments = [
+    { orno: "OR-10001", paydate: "2026-10-01", amount: 50, payment_method: "Cash" },
+  ]
+  const makeSale = () => ({
+    transno: "T-001",
+    salesdate: "2026-10-01",
+    custno: "C-001",
+    custname: "Acme Corporation",
+    empno: "E-002",
+    empname: "Juan Reyes",
+    is_deleted: false,
+    lines: [{ id: "SD-001", prodcode: "P-001", description: "Industrial Widget A", quantity: 10, unitprice: 10, is_deleted: false }],
+    payments: currentPayments,
+  })
+
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://localhost")
+    if (url.pathname === "/api/auth/session") {
+      return new Response(JSON.stringify({ success: true, data: { user: { userId: "1", email: "admin@hope.inc", role: "superadmin", status: "active", mustChangePassword: false } } }), { headers: { "Content-Type": "application/json" } })
+    }
+    if (url.pathname === "/api/sales" && (!init?.method || init.method === "GET")) {
+      return new Response(JSON.stringify({ success: true, data: { sales: [makeSale()], pagination: { page: 1, limit: 10, total: 1, totalPages: 1 } } }), { headers: { "Content-Type": "application/json" } })
+    }
+    if (url.pathname === "/api/sales/T-001/payments" && init?.method === "POST") {
+      const body = JSON.parse(String(init.body))
+      if (body.amount > 50) {
+        return new Response(JSON.stringify({ success: false, error: { message: "Payment cannot exceed the remaining balance." } }), { status: 400, headers: { "Content-Type": "application/json" } })
+      }
+      currentPayments = [...currentPayments, { orno: "OR-10002", paydate: body.paydate, amount: body.amount, payment_method: body.payment_method }]
+      return new Response(JSON.stringify({ success: true, data: { sale: makeSale() } }), { status: 201, headers: { "Content-Type": "application/json" } })
+    }
+    throw new Error(`Unexpected request ${url.pathname}`)
+  }))
+
+  render(<MemoryRouter initialEntries={["/sales?view=transactions&page=1"]}><AuthProvider><SalesManagementPage /></AuthProvider></MemoryRouter>)
+  expect(await screen.findByText("$50.00")).toBeInTheDocument()
+
+  await user.click(screen.getByRole("button", { name: "Record payment for T-001", exact: true }))
+  const modal = within(screen.getByRole("dialog", { name: "Record Payment", exact: true }))
+  const amountInput = modal.getByRole("spinbutton")
+  await user.clear(amountInput)
+  await user.type(amountInput, "60")
+  await user.click(modal.getByRole("button", { name: "Save Payment", exact: true }))
+  expect(await modal.findByText(/exceed the remaining balance/i)).toBeInTheDocument()
+
+  await user.clear(amountInput)
+  await user.type(amountInput, "50")
+  await user.click(modal.getByRole("button", { name: "Save Payment", exact: true }))
+
+  expect(await screen.findByText("Paid")).toBeInTheDocument()
+  expect(screen.getByRole("button", { name: "Record payment for T-001", exact: true })).toBeDisabled()
+})

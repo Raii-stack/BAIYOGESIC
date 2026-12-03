@@ -582,3 +582,66 @@ describe('[S4-TST-01] Sales Transactions & Unit Price-as-of-Date Integration', (
     expect(totals.balance).toBe(105.06);
   });
 });
+
+describe('[S4-TST-02] Payment Processing & Transaction Balance Reductions', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    activePool = createSalesMockDb().pool;
+  });
+
+  it('reduces open balance on partial payment, marks Paid on full balance, and rejects overpayment/zero payment with 400', async () => {
+    // TR000002 has P0001 x 2 @ 10.00 (on 2026-10-02? Note: 2026-09-01 price is 13.75, so total = 27.50)
+    const partialRes = await invokeProtected(
+      requirePermission('Sales', 'edit'),
+      recordPayment,
+      {
+        params: { transno: 'TR000002' },
+        body: { amount: 10, paydate: '2026-10-05', payment_method: 'Cash' },
+        user: { email: 'admin@hope.inc', role: 'admin' }
+      }
+    );
+    expect(partialRes.statusCode).toBe(201);
+    expect(partialRes.body.data.sale.amountPaid).toBe(10);
+    expect(partialRes.body.data.sale.balance).toBe(17.5);
+    expect(partialRes.body.data.sale.paymentStatus).toBe('Partial');
+
+    // Overpayment (> 17.50) returns HTTP 400
+    const overpayRes = await invokeProtected(
+      requirePermission('Sales', 'edit'),
+      recordPayment,
+      {
+        params: { transno: 'TR000002' },
+        body: { amount: 18, paydate: '2026-10-06', payment_method: 'Cash' },
+        user: { email: 'admin@hope.inc', role: 'admin' }
+      }
+    );
+    expect(overpayRes.statusCode).toBe(400);
+    expect(overpayRes.body.error.message).toMatch(/exceed/i);
+
+    // Zero or negative payment returns HTTP 400
+    const zeroPayRes = await invokeProtected(
+      requirePermission('Sales', 'edit'),
+      recordPayment,
+      {
+        params: { transno: 'TR000002' },
+        body: { amount: 0, paydate: '2026-10-06', payment_method: 'Cash' },
+        user: { email: 'admin@hope.inc', role: 'admin' }
+      }
+    );
+    expect(zeroPayRes.statusCode).toBe(400);
+
+    // Exact remaining balance (17.50) transitions status to Paid and balance to 0
+    const fullRes = await invokeProtected(
+      requirePermission('Sales', 'edit'),
+      recordPayment,
+      {
+        params: { transno: 'TR000002' },
+        body: { amount: 17.5, paydate: '2026-10-07', payment_method: 'Check' },
+        user: { email: 'admin@hope.inc', role: 'admin' }
+      }
+    );
+    expect(fullRes.statusCode).toBe(201);
+    expect(fullRes.body.data.sale.balance).toBe(0);
+    expect(fullRes.body.data.sale.paymentStatus).toBe('Paid');
+  });
+});

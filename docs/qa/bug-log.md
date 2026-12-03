@@ -1,7 +1,7 @@
 # Sprint 1 Bug Log
 
 ## BUG-001: Registration returns 503 for a valid request
-**Severity:** High | **Status:** Open | **Found by:** Prince Nelson J. Aguinaldo Jr. | **Test:** TC-AUTH-01
+**Severity:** High | **Status:** Resolved (verified 2026-12-03) | **Found by:** Prince Nelson J. Aguinaldo Jr. | **Test:** TC-AUTH-01
 
 **Environment:** local API (`npm run api:dev`), branch main, test Supabase project
 
@@ -21,10 +21,12 @@
 
 **Screenshot/log:** attach a screenshot of the failing Jest output.
 
+**Resolution (verified 2026-12-03):** `register` in `controllers/auth-controller.js` now performs the `app_user` read and insert through the PostgreSQL pool (`requirePool()` / `client.query`), not the Supabase key, so the `42501` authorization failure no longer occurs. The Sprint 4 E2E suite (`tests/integration/e2e-erp-workflow.test.js`) registers a new account and receives `201 Created` with a `pending` status. No open P1/P2 impact.
+
 ![BUG-001](<Screenshot 2026-10-20 232247.png>)
 
 ## BUG-002: Forgot-password and reset-password endpoints still exposed after feature removal
-**Severity:** Medium | **Status:** Open | **Found by:** Prince Nelson J. Aguinaldo Jr. | **Tests:** `tests/integration/auth.test.js` (Removed features stay removed)
+**Severity:** Medium | **Status:** Resolved (verified 2026-12-03) | **Found by:** Prince Nelson J. Aguinaldo Jr. | **Tests:** `tests/integration/auth.test.js` (Removed features stay removed)
 
 **Environment:** local API (`npm run api:dev`), branch main, test Supabase project
 
@@ -45,6 +47,8 @@
 **Suggested fix:** Remove the routes (and the unused controller code) or confirm they are intentionally kept.
 
 **Evidence:** screenshots of the failing test output and the `password_reset_token` query.
+
+**Resolution (verified 2026-12-03):** The product decision was reversed — registration and password recovery were **re-integrated** per Guide §3.1. `tests/integration/auth.test.js` now asserts these endpoints are present and validate input (`register` → `400` on missing fields, `forgot-password` → `400` on invalid email, `reset-password` → `400` on missing token/short password). The routes are intentionally retained, so there is no unauthorized-exposure defect. No open P1/P2 impact.
 
 ![alt text](image.png)
 
@@ -127,3 +131,19 @@ No new Sprint 3 defects were discovered during full regression testing across Au
 **Regression Date:** 2026-12-03 | **Tester:** @princenelson | **Suite:** `npm test`, `npm run lint`
 
 No new Sprint 4 defects were discovered during Reports Accuracy (S4-TST-03) and End-to-End ERP Workflow (S4-TST-04) verification. Full Vitest regression: **116 files / 854 tests passed, 0 failed** (+30 new tests: 27 report-accuracy, 3 E2E workflow). Lint passed (45 files). A single transient `SalesManagementPage` timeout under full parallel load passed on re-run and is classified as an environment flake, not a regression. See [S4-TST-03-04-test-report.md](S4-TST-03-04-test-report.md) for the Sprint 4 QA Sign-off report.
+
+---
+
+# Sprint 4 Final Regression Log (S4-TST-05 & S4-TST-06)
+
+**Regression Date:** 2026-12-03 | **Tester:** @princenelson | **Suite:** `npm test`, `npm run test:unit`, `npm run lint`, `npm run verify:migrations`, `npm run build`
+
+Full end-to-end regression across Auth, CRM, Inventory, HR, Sales, and Reports passed with zero regressions:
+
+- **Vitest:** 116 files / **854 tests passed, 0 failed**.
+- **Jest QA unit:** 15 suites / **165 tests passed**.
+- **Lint:** 45 JavaScript files valid.
+- **Migrations:** all SQL migrations verified.
+- **Build:** `vite build` succeeded (only a non-blocking chunk-size advisory).
+
+**Defect status:** `BUG-001` and `BUG-002` re-verified and closed as **Resolved** (see entries above). **Zero open P1/P2 defects.** A pre-existing load-related flake in `src/pages/SalesManagementPage.test.tsx` (default 1000 ms `findBy` timeout under full parallel jsdom load) was hardened to the repo-standard 5000 ms timeout plus `waitFor`; this is a test-stability fix only, with no product or assertion-behavior change. See [final-test-sign-off.md](final-test-sign-off.md) for the Final QA Sign-off.

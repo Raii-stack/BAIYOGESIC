@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react"
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router"
 import { afterEach, expect, test, vi } from "vitest"
@@ -30,9 +30,11 @@ function renderSales(query: string) {
 
 test("clamps a stale page query while keeping the sale search and query-bearing create link", async () => {
   renderSales("page=999&search=T-001")
-  expect(await screen.findByText("T-001")).toBeInTheDocument()
-  expect(screen.getByLabelText("URL")).toHaveTextContent("view=transactions&page=1&search=T-001")
-  expect(screen.getByText("Showing 1–1 of 1")).toBeInTheDocument()
+  expect(await screen.findByText("T-001", undefined, { timeout: 5000 })).toBeInTheDocument()
+  await waitFor(() => {
+    expect(screen.getByLabelText("URL")).toHaveTextContent("view=transactions&page=1&search=T-001")
+    expect(screen.getByText("Showing 1–1 of 1")).toBeInTheDocument()
+  })
   expect(screen.getByRole("link", { name: "Create sale" })).toHaveAttribute("href", "/sales/new?view=create")
 })
 

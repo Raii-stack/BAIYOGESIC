@@ -1603,5 +1603,85 @@ describe('[S2-TST-02] Product Pagination, Search, Filtering, and Price History V
       expect(capturedError.message).toMatch(/product code is required/i);
     });
   });
+
+  describe('[S2-TST-07] Automated API Smoke & Edge-Case Tests', () => {
+    const { authenticate } = require('../../middleware/auth');
+
+    test('non-authenticated requests to customer and product routes return HTTP 401 Unauthorized', () => {
+      const invokeUnauth = (router) => {
+        const authLayer = router.stack.find((layer) => layer.handle === authenticate || layer.name === 'authenticate');
+        expect(authLayer).toBeDefined();
+        let statusCode = 200;
+        let payload = null;
+        const res = {
+          status: (code) => { statusCode = code; return res; },
+          json: (body) => { payload = body; return res; }
+        };
+        const next = vi.fn();
+        authLayer.handle({ cookies: {} }, res, next);
+        return { statusCode, payload, next };
+      };
+
+      const custUnauth = invokeUnauth(customerRoutes);
+      expect(custUnauth.statusCode).toBe(401);
+      expect(custUnauth.payload.success).toBe(false);
+      expect(custUnauth.next).not.toHaveBeenCalled();
+
+      const prodUnauth = invokeUnauth(productRoutes);
+      expect(prodUnauth.statusCode).toBe(401);
+      expect(prodUnauth.payload.success).toBe(false);
+      expect(prodUnauth.next).not.toHaveBeenCalled();
+    });
+
+    test.each([0, -10.5])('creating product with zero or negative price (%s) returns HTTP 400 Bad Request', async (badPrice) => {
+      const req = {
+        user: { email: 'admin@hope.inc' },
+        body: { description: 'Invalid Price Product', unit: 'pc', unitprice: badPrice }
+      };
+      let capturedError = null;
+      const res = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+
+      await createProduct(req, res, (err) => { capturedError = err; });
+
+      expect(capturedError).not.toBeNull();
+      expect(capturedError.statusCode).toBe(400);
+      expect(mockClient.query).not.toHaveBeenCalled();
+    });
+
+    test('creating customer with invalid payment term returns HTTP 400 Bad Request', async () => {
+      const req = {
+        user: { email: 'admin@hope.inc' },
+        body: { custname: 'Test Customer', address: '123 Main St', payterm: '90D' }
+      };
+      let capturedError = null;
+      const res = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+
+      await createCustomer(req, res, (err) => { capturedError = err; });
+
+      expect(capturedError).not.toBeNull();
+      expect(capturedError.statusCode).toBe(400);
+      expect(capturedError.details.payterm).toMatch(/30D, 45D, 60D, COD/i);
+    });
+
+    test('price history lookup defaults to today (Asia/Manila) and returns current active price', async () => {
+      const todayManila = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+      let queriedParams = null;
+      mockPool.query.mockImplementation(async (_sql, params) => {
+        queriedParams = params;
+        return { rows: [{ prodcode: 'PX0001', effdate: '2026-01-01', unitprice: '135.00' }] };
+      });
+
+      const req = { params: { prodcode: 'PX0001' }, query: {} };
+      let responseBody = null;
+      const res = { json: (data) => { responseBody = data; return res; } };
+
+      await lookupProductPrice(req, res, (err) => { if (err) throw err; });
+
+      expect(queriedParams).toEqual(['PX0001', todayManila]);
+      expect(responseBody.success).toBe(true);
+      expect(responseBody.data.salesdate).toBe(todayManila);
+      expect(responseBody.data.unitprice).toBe(135);
+    });
+  });
 });
 

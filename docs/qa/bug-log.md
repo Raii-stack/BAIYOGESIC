@@ -119,3 +119,11 @@ No new Sprint 2 defects were discovered during full regression testing across au
 **Regression Date:** 2026-12-03 | **Tester:** @princenelson | **Suite:** `npm test`, `npm run test:unit`, `npm run lint`, `npm run verify:migrations`, `npm run build`
 
 No new Sprint 3 defects were discovered during full regression testing across Auth, CRM, Inventory, and HR modules (114 Vitest files / 817 tests passed; 15 Jest QA unit suites / 165 tests passed). See [S3-TST-05-06-test-report.md](S3-TST-05-06-test-report.md) for the Sprint 3 QA Sign-off report.
+
+---
+
+# Sprint 4 Regression Log
+
+**Regression Date:** 2026-12-03 | **Tester:** @princenelson | **Suite:** `npm test`, `npm run lint`
+
+No new Sprint 4 defects were discovered during Reports Accuracy (S4-TST-03) and End-to-End ERP Workflow (S4-TST-04) verification. Full Vitest regression: **116 files / 854 tests passed, 0 failed** (+30 new tests: 27 report-accuracy, 3 E2E workflow). Lint passed (45 files). A single transient `SalesManagementPage` timeout under full parallel load passed on re-run and is classified as an environment flake, not a regression. See [S4-TST-03-04-test-report.md](S4-TST-03-04-test-report.md) for the Sprint 4 QA Sign-off report.

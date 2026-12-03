@@ -387,4 +387,62 @@ describe('[S3-DEV-08] API: Field-Level Salary Masking & View Job History Permiss
       expect(superadminRes.body.data.jobHistory[0].salary).toBe('85000.00');
     });
   });
+
+  describe('[S3-TST-07] Promotion Business Rules & Department Delete Restrictions', () => {
+    const { errorHandler } = require('../../middleware/error-handler');
+
+    function makeHrApp() {
+      const app = express();
+      app.use(express.json());
+      app.use('/api/employees', employeeRoutes);
+      app.use(errorHandler);
+      return app;
+    }
+
+    test('adding promotion with duplicate effective date returns HTTP 400 Bad Request', async () => {
+      mockClient.query.mockImplementation(async (sql) => {
+        if (typeof sql !== 'string') return { rows: [] };
+        if (sql.includes('FROM public.employee')) {
+          return { rows: [{ empno: '00001', hiredate: '2020-01-01', is_deleted: false }] };
+        }
+        if (sql.includes('EXISTS(SELECT 1 FROM public.job')) {
+          return { rows: [{ job: true, department: true }] };
+        }
+        if (sql.includes('FROM public.jobhistory')) {
+          return { rows: [{ 1: 1 }] };
+        }
+        return { rows: [] };
+      });
+
+      const res = await request(makeHrApp())
+        .post('/api/employees/00001/job-history')
+        .set('x-mock-user', JSON.stringify({ role: 'admin', email: 'admin@hope.inc' }))
+        .send({ deptcode: 'IT', jobcode: 'MGR', salary: 90000, effdate: '2025-01-15' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.success).toBe(false);
+      expect(res.body.error.message).toMatch(/effective date already exists/i);
+    });
+
+    test('deleting department with assigned active employees returns HTTP 409 Conflict', async () => {
+      mockClient.query.mockImplementation(async (sql) => {
+        if (typeof sql !== 'string') return { rows: [] };
+        if (sql.includes('FROM public.department WHERE deptcode = $1 AND is_deleted = false FOR UPDATE')) {
+          return { rows: [{ deptcode: 'HRD' }] };
+        }
+        if (sql.includes('FROM public.jobhistory WHERE deptcode = $1 AND is_deleted = false')) {
+          return { rows: [{ 1: 1 }] };
+        }
+        return { rows: [] };
+      });
+
+      const res = await request(makeHrApp())
+        .delete('/api/employees/departments/HRD')
+        .set('x-mock-user', JSON.stringify({ role: 'admin', email: 'admin@hope.inc' }));
+
+      expect(res.status).toBe(409);
+      expect(res.body.success).toBe(false);
+      expect(res.body.error.message).toMatch(/active job-history records exist/i);
+    });
+  });
 });

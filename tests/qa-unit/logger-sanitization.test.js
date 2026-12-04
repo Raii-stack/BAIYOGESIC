@@ -1,9 +1,10 @@
 // tests/qa-unit/logger-sanitization.test.js
-// Unit tests for case-insensitive HR PII log redaction, recursive objects, arrays, circular references, and URL query sanitization ([S3-DSO-05])
+// Unit tests for case-insensitive HR PII log redaction, recursive objects, arrays, circular references, URL query sanitization, and diagnostic error dump redaction ([S3-DSO-04], [S3-DSO-05])
 
 const { sanitize, redactUrlQuery } = require('../../middleware/logger');
+const { errorHandler } = require('../../middleware/error-handler');
 
-describe('Logger Sanitization & PII Redaction ([S3-DSO-05])', () => {
+describe('Logger Sanitization & PII Redaction ([S3-DSO-04], [S3-DSO-05])', () => {
   describe('Case-Insensitive Sensitive Key Redaction', () => {
     test('redacts mixed-case sensitive keys (password, token, ssn, tin, salary)', () => {
       const input = {
@@ -27,6 +28,7 @@ describe('Logger Sanitization & PII Redaction ([S3-DSO-05])', () => {
 
       expect(result.Password).toBe('[REDACTED]');
       expect(result.CURRENTpassword).toBe('[REDACTED]');
+      expect(result.NEW_PASSWORD).toBe('[REDACTED]');
       expect(result.password_hash).toBe('[REDACTED]');
       expect(result.token_hash).toBe('[REDACTED]');
       expect(result.TOKEN).toBe('[REDACTED]');
@@ -127,6 +129,64 @@ describe('Logger Sanitization & PII Redaction ([S3-DSO-05])', () => {
       expect(redactUrlQuery(url)).toBe('/api/health');
       expect(redactUrlQuery(null)).toBeNull();
       expect(redactUrlQuery('')).toBe('');
+    });
+  });
+
+  describe('Error Handler Diagnostic Dump Redaction ([S3-DSO-04])', () => {
+    test('redacts err.details PII and sensitive URL query params in diagnostic logs and JSON response', () => {
+      const prevNodeEnv = process.env.NODE_ENV;
+      const prevVitest = process.env.VITEST;
+      process.env.NODE_ENV = 'production';
+      delete process.env.VITEST;
+
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+      try {
+        const err = new Error('Validation failed');
+        err.statusCode = 400;
+        err.details = {
+          empno: '00001',
+          salary: 75000,
+          tin: '123-456-789',
+          nested: { password: 'plainPassword', birthdate: '1992-01-01' }
+        };
+
+        const req = {
+          method: 'POST',
+          originalUrl: '/api/employees/00001?token=secretResetToken',
+          ip: '127.0.0.1',
+          headers: {},
+          user: { email: 'hr@hope.inc' }
+        };
+        const res = {
+          headersSent: false,
+          statusCode: 200,
+          status: jest.fn(function (code) { this.statusCode = code; return this; }),
+          json: jest.fn()
+        };
+
+        errorHandler(err, req, res, jest.fn());
+
+        expect(res.status).toHaveBeenCalledWith(400);
+        const jsonPayload = res.json.mock.calls[0][0];
+        expect(jsonPayload.error.details.empno).toBe('00001');
+        expect(jsonPayload.error.details.salary).toBe('[REDACTED]');
+        expect(jsonPayload.error.details.tin).toBe('[REDACTED]');
+        expect(jsonPayload.error.details.nested.password).toBe('[REDACTED]');
+        expect(jsonPayload.error.details.nested.birthdate).toBe('[REDACTED]');
+
+        expect(warnSpy).toHaveBeenCalled();
+        const loggedMsg = warnSpy.mock.calls[0][0];
+        expect(loggedMsg).toContain('token=%5BREDACTED%5D');
+        expect(loggedMsg).not.toContain('secretResetToken');
+        expect(loggedMsg).not.toContain('75000');
+        expect(loggedMsg).not.toContain('plainPassword');
+        expect(loggedMsg).not.toContain('123-456-789');
+      } finally {
+        warnSpy.mockRestore();
+        process.env.NODE_ENV = prevNodeEnv;
+        if (prevVitest !== undefined) process.env.VITEST = prevVitest;
+      }
     });
   });
 });

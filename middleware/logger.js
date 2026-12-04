@@ -8,7 +8,9 @@ function isTestEnv() {
 const SENSITIVE_KEYS = new Set([
   'password',
   'currentpassword',
+  'current_password',
   'newpassword',
+  'new_password',
   'password_hash',
   'token_hash',
   'token',

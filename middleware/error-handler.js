@@ -1,4 +1,4 @@
-const { sanitize, redactUrlQuery } = require('./logger');
+const { sanitize, redactUrlQuery, redactSensitiveString } = require('./logger');
 
 function isTestEnv() {
   return Boolean(process.env.VITEST || process.env.NODE_ENV === 'test');
@@ -10,27 +10,46 @@ function asyncHandler(handler) {
   };
 }
 
+function sanitizeRequestMetadata(req) {
+  return {
+    method: req?.method || '-',
+    url: redactUrlQuery(req?.originalUrl || req?.url || '-'),
+    ip: req?.ip || req?.headers?.['x-forwarded-for'] || '-',
+    user: req?.user?.email || (req?.user?.sub ? `sub:${req.user.sub.slice(0, 8)}` : 'anon'),
+    ...(req?.headers ? { headers: sanitize(req.headers) } : {}),
+    ...(req?.body && typeof req.body === 'object' && Object.keys(req.body).length > 0
+      ? { body: sanitize(req.body) }
+      : {})
+  };
+}
+
 function buildStructuredErrorLog(err, req, statusCode, clientMessage, sanitizedDetails) {
   const isServerError = statusCode >= 500;
+  const meta = sanitizeRequestMetadata(req);
+  const rawMessage = isServerError ? (err?.message || 'Internal Server Error') : clientMessage;
   const entry = {
     level: isServerError ? 'error' : 'warn',
     timestamp: new Date().toISOString(),
-    method: req?.method || '-',
-    path: redactUrlQuery(req?.originalUrl || req?.url || '-'),
+    method: meta.method,
+    path: meta.url,
     statusCode,
     errorName: err?.name || 'Error',
-    errorMessage: isServerError ? (err?.message || 'Internal Server Error') : clientMessage,
-    ip: req?.ip || req?.headers?.['x-forwarded-for'] || '-',
-    user: req?.user?.email || (req?.user?.sub ? `sub:${req.user.sub.slice(0, 8)}` : 'anon')
+    errorMessage: redactSensitiveString(rawMessage),
+    ip: meta.ip,
+    user: meta.user
   };
 
   if (sanitizedDetails !== undefined) {
     entry.details = sanitizedDetails;
   }
 
-  // Never emit internal stack traces in production logs
+  if (meta.body !== undefined) {
+    entry.body = meta.body;
+  }
+
+  // Never emit internal stack traces in production logs; redact embedded credentials in non-prod stacks
   if (process.env.NODE_ENV !== 'production' && isServerError && err?.stack) {
-    entry.stack = err.stack;
+    entry.stack = redactSensitiveString(err.stack);
   }
 
   return entry;
@@ -81,6 +100,7 @@ function errorHandler(err, req, res, next) {
 module.exports = {
   asyncHandler,
   errorHandler,
+  sanitizeRequestMetadata,
   buildStructuredErrorLog,
   logStructuredError
 };

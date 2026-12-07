@@ -8,28 +8,65 @@ function isTestEnv() {
 const SENSITIVE_KEYS = new Set([
   'password',
   'currentpassword',
+  'current_password',
   'newpassword',
+  'new_password',
   'password_hash',
   'token_hash',
   'token',
   'verificationcode',
+  'verification_code',
   'access_token',
+  'refresh_token',
   'secret',
+  'jwt_secret',
+  'client_secret',
+  'api_key',
+  'apikey',
+  'service_role_key',
   'authorization',
   'cookie',
+  'set-cookie',
+  'x-api-key',
   'ssn',
+  'emp_ssn',
   'tin',
+  'emp_tin',
   'salary',
+  'new_salary',
+  'old_salary',
   'birthdate',
-  'sepdate'
+  'birth_date',
+  'sepdate',
+  'sep_date'
 ]);
 
 const SENSITIVE_QUERY_PARAMS = new Set([
   'token',
   'key',
   'secret',
-  'password'
+  'password',
+  'access_token',
+  'refresh_token',
+  'api_key',
+  'apikey',
+  'authorization'
 ]);
+
+const BLOCKED_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function redactSensitiveString(value) {
+  if (typeof value !== 'string' || value.length === 0) return value;
+
+  return value
+    .replace(/\b(Bearer\s+)[A-Za-z0-9\-._~+/]+=*/gi, '$1[REDACTED]')
+    .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g, '[REDACTED]')
+    .replace(/\b(postgres(?:ql)?:\/\/)[^:\s/@]+:[^@\s/]+@/gi, '$1[REDACTED]@')
+    .replace(
+      /\b(password|passwd|pwd|token|access_token|refresh_token|secret|api_key|apikey|authorization|ssn|tin|salary)\s*([:=])\s*(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
+      '$1$2[REDACTED]'
+    );
+}
 
 function redactUrlQuery(url) {
   if (!url || typeof url !== 'string') return url;
@@ -51,24 +88,34 @@ function redactUrlQuery(url) {
 }
 
 function sanitize(obj, seen = new WeakSet()) {
+  if (typeof obj === 'string') return redactSensitiveString(obj);
   if (!obj || typeof obj !== 'object') return obj;
+  if (obj instanceof Date) return obj;
   if (seen.has(obj)) return '[CIRCULAR]';
   seen.add(obj);
 
   if (Array.isArray(obj)) return obj.map((item) => sanitize(item, seen));
 
-  const clean = {};
-  for (const [key, value] of Object.entries(obj)) {
-    const keyLower = String(key).toLowerCase();
-    if (SENSITIVE_KEYS.has(keyLower)) {
-      clean[key] = '[REDACTED]';
-    } else if (typeof value === 'object' && value !== null) {
-      clean[key] = sanitize(value, seen);
-    } else {
-      clean[key] = value;
+  if (obj instanceof Error) {
+    const entries = [
+      ['name', obj.name],
+      ['message', redactSensitiveString(obj.message || '')]
+    ];
+    for (const [key, value] of Object.entries(obj)) {
+      if (BLOCKED_OBJECT_KEYS.has(key)) continue;
+      const keyLower = String(key).toLowerCase();
+      entries.push([key, SENSITIVE_KEYS.has(keyLower) ? '[REDACTED]' : sanitize(value, seen)]);
     }
+    return Object.fromEntries(entries);
   }
-  return clean;
+
+  const entries = [];
+  for (const [key, value] of Object.entries(obj)) {
+    if (BLOCKED_OBJECT_KEYS.has(key)) continue;
+    const keyLower = String(key).toLowerCase();
+    entries.push([key, SENSITIVE_KEYS.has(keyLower) ? '[REDACTED]' : sanitize(value, seen)]);
+  }
+  return Object.fromEntries(entries);
 }
 
 function requestLogger(req, res, next) {
@@ -105,4 +152,10 @@ function requestLogger(req, res, next) {
   next();
 }
 
-module.exports = { requestLogger, sanitize, redactUrlQuery };
+module.exports = {
+  requestLogger,
+  sanitize,
+  redactUrlQuery,
+  redactSensitiveString,
+  SENSITIVE_KEYS
+};

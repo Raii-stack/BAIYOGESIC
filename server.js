@@ -4,8 +4,8 @@ const express = require('express');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const helmet = require('helmet');
-const { supabase } = require('./db');
-const { asyncHandler, errorHandler } = require('./middleware/error-handler');
+const { supabase, pool } = require('./db');
+const { asyncHandler, errorHandler, logStructuredError } = require('./middleware/error-handler');
 const { auditContext } = require('./middleware/audit-context');
 const { apiLimiter } = require('./middleware/rate-limiter');
 const { requestLogger } = require('./middleware/logger');
@@ -91,23 +91,115 @@ app.use('/api/reports', reportRoutes);
 app.use('/api/audit-logs', auditLogRoutes);
 app.use('/api/me', workspaceRoutes);
 
-// shortcut: 5s health check TTL avoids hitting Supabase on every probe
-let healthOkUntil = 0;
+// 5-second in-memory TTL cache protects database connections under rapid monitoring probes
+const HEALTH_CACHE_TTL_MS = 5000;
+let healthCache = null;
+
+function getPoolDiagnostics() {
+  if (pool && typeof pool.totalCount === 'number') {
+    return {
+      totalCount: pool.totalCount,
+      idleCount: pool.idleCount ?? 0,
+      waitingCount: pool.waitingCount ?? 0
+    };
+  }
+  return undefined;
+}
+
+function resetHealthCache() {
+  healthCache = null;
+}
 
 app.get(['/health', '/api/health'], asyncHandler(async (req, res) => {
-  if (!process.env.VITEST && Date.now() < healthOkUntil) {
-    return res.json({ success: true, data: { status: 'ok' } });
-  }
-  const { error } = await supabase.from('_health_check').select('*').limit(1);
+  const useCache = !process.env.VITEST && process.env.NODE_ENV !== 'test';
+  const poolDiagnostics = getPoolDiagnostics();
 
-  if (error && error.code !== '42P01' && error.code !== 'PGRST205') {
-    const databaseError = new Error('Database health check failed');
-    databaseError.statusCode = 503;
-    throw databaseError;
+  if (useCache && healthCache && Date.now() < healthCache.expiresAt) {
+    return res.json({
+      success: true,
+      status: 'healthy',
+      timestamp: new Date().toISOString(),
+      uptime: Number(process.uptime().toFixed(1)),
+      database: {
+        connected: true,
+        status: 'connected',
+        latencyMs: healthCache.latencyMs,
+        ...(poolDiagnostics ? { pool: poolDiagnostics } : {})
+      },
+      data: { status: 'ok' }
+    });
   }
 
-  healthOkUntil = Date.now() + 5000;
-  res.json({ success: true, data: { status: 'ok' } });
+  const startTime = process.hrtime.bigint();
+  const checks = [
+    Promise.resolve()
+      .then(() => supabase.from('_health_check').select('*').limit(1))
+      .then((result) => {
+        const error = result?.error;
+        if (error && error.code !== '42P01' && error.code !== 'PGRST205') {
+          const err = new Error(error.message || 'Database health check failed');
+          err.name = 'DatabaseHealthCheckError';
+          err.code = error.code;
+          throw err;
+        }
+      })
+  ];
+
+  if (pool && typeof pool.query === 'function') {
+    checks.push(pool.query('SELECT 1'));
+  }
+
+  let dbError = null;
+  try {
+    await Promise.all(checks);
+  } catch (err) {
+    dbError = err;
+  }
+
+  const latencyMs = Math.max(0, Math.round(Number(process.hrtime.bigint() - startTime) / 1_000_000));
+  const timestamp = new Date().toISOString();
+  const uptime = Number(process.uptime().toFixed(1));
+  const latestPoolDiagnostics = getPoolDiagnostics();
+
+  if (dbError) {
+    healthCache = null;
+    logStructuredError(dbError, req, 503, 'The service is temporarily unavailable. Please try again.');
+    return res.status(503).json({
+      success: false,
+      status: 'unhealthy',
+      timestamp,
+      uptime,
+      database: {
+        connected: false,
+        status: 'disconnected',
+        latencyMs,
+        ...(latestPoolDiagnostics ? { pool: latestPoolDiagnostics } : {})
+      },
+      error: {
+        message: 'The service is temporarily unavailable. Please try again.',
+        statusCode: 503
+      }
+    });
+  }
+
+  healthCache = {
+    expiresAt: Date.now() + HEALTH_CACHE_TTL_MS,
+    latencyMs
+  };
+
+  return res.json({
+    success: true,
+    status: 'healthy',
+    timestamp,
+    uptime,
+    database: {
+      connected: true,
+      status: 'connected',
+      latencyMs,
+      ...(latestPoolDiagnostics ? { pool: latestPoolDiagnostics } : {})
+    },
+    data: { status: 'ok' }
+  });
 }));
 
 app.use((req, res) => {
@@ -124,5 +216,8 @@ if (require.main === module) {
     console.log(`HOPE, Inc. API listening on port ${port}`);
   });
 }
+
+app.resetHealthCache = resetHealthCache;
+app.HEALTH_CACHE_TTL_MS = HEALTH_CACHE_TTL_MS;
 
 module.exports = app;

@@ -5,6 +5,7 @@ import request from 'supertest';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-minimum-32-characters-required-for-ci';
 
 let healthResult = { error: null };
+let healthProbeCalls = 0;
 
 require.cache[require.resolve('./db')] = {
   id: require.resolve('./db'),
@@ -15,7 +16,13 @@ require.cache[require.resolve('./db')] = {
     supabase: {
       from: () => ({
         select: () => ({
-          limit: async () => healthResult
+          limit: async () => {
+            healthProbeCalls += 1;
+            if (healthResult instanceof Error) {
+              throw healthResult;
+            }
+            return healthResult;
+          }
         })
       })
     }
@@ -24,35 +31,164 @@ require.cache[require.resolve('./db')] = {
 
 const app = require('./server');
 
-describe('server.js Express scaffold ([S1-DEV-01])', () => {
+describe('server.js Express scaffold ([S1-DEV-01], [S3-DSO-03])', () => {
   beforeEach(() => {
     healthResult = { error: null };
+    healthProbeCalls = 0;
+    app.resetHealthCache();
   });
 
-  test('GET /health and /api/health return 200 for healthy db or expected missing probe table codes', async () => {
+  test('GET /health and /api/health return 200 with structured health diagnostics', async () => {
     for (const err of [null, { code: '42P01' }, { code: 'PGRST205' }]) {
       healthResult = { error: err };
-      const res = await request(app).get('/health');
-      expect(res.status).toBe(200);
-      expect(res.body).toEqual({ success: true, data: { status: 'ok' } });
-
-      const apiRes = await request(app).get('/api/health');
-      expect(apiRes.status).toBe(200);
-      expect(apiRes.body).toEqual({ success: true, data: { status: 'ok' } });
+      for (const path of ['/health', '/api/health']) {
+        const res = await request(app).get(path);
+        expect(res.status).toBe(200);
+        expect(res.body.success).toBe(true);
+        expect(res.body.status).toBe('healthy');
+        expect(Number.isNaN(Date.parse(res.body.timestamp))).toBe(false);
+        expect(typeof res.body.uptime).toBe('number');
+        expect(res.body.uptime).toBeGreaterThanOrEqual(0);
+        expect(res.body.database).toEqual({
+          connected: true,
+          status: 'connected',
+          latencyMs: expect.any(Number)
+        });
+        expect(res.body.database.latencyMs).toBeGreaterThanOrEqual(0);
+        expect(res.body.database.latencyMs).toBeLessThan(50);
+        expect(res.body.data).toEqual({ status: 'ok' });
+      }
     }
   });
 
-  test('GET /health returns 503 when database check returns an unexpected error', async () => {
+  test('GET /health returns 503 with disconnected status when database check returns an unexpected error', async () => {
     healthResult = { error: { code: '08006', message: 'connection refused' } };
     const res = await request(app).get('/health');
     expect(res.status).toBe(503);
-    expect(res.body).toEqual({
-      success: false,
-      error: {
-        message: 'The service is temporarily unavailable. Please try again.',
-        statusCode: 503
-      }
+    expect(res.body.success).toBe(false);
+    expect(res.body.status).toBe('unhealthy');
+    expect(Number.isNaN(Date.parse(res.body.timestamp))).toBe(false);
+    expect(typeof res.body.uptime).toBe('number');
+    expect(res.body.database).toEqual({
+      connected: false,
+      status: 'disconnected',
+      latencyMs: expect.any(Number)
     });
+    expect(res.body.error).toEqual({
+      message: 'The service is temporarily unavailable. Please try again.',
+      statusCode: 503
+    });
+    expect(JSON.stringify(res.body)).not.toContain('connection refused');
+    expect(res.body.error.stack).toBeUndefined();
+  });
+
+  test('GET /api/health returns 503 without leaking stack traces when database probe rejects', async () => {
+    healthResult = new Error('ECONNREFUSED 10.0.0.5:5432');
+    const res = await request(app).get('/api/health');
+    expect(res.status).toBe(503);
+    expect(res.body.success).toBe(false);
+    expect(res.body.status).toBe('unhealthy');
+    expect(res.body.database).toEqual({
+      connected: false,
+      status: 'disconnected',
+      latencyMs: expect.any(Number)
+    });
+    expect(JSON.stringify(res.body)).not.toContain('ECONNREFUSED');
+    expect(res.body.stack).toBeUndefined();
+    expect(res.body.error.stack).toBeUndefined();
+  });
+
+  test('GET /api/health caches healthy database check for 5 seconds outside test mode', async () => {
+    const prevVitest = process.env.VITEST;
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.VITEST = '';
+    process.env.NODE_ENV = 'production';
+    app.resetHealthCache();
+
+    try {
+      const first = await request(app).get('/api/health');
+      const second = await request(app).get('/api/health');
+
+      expect(first.status).toBe(200);
+      expect(second.status).toBe(200);
+      expect(first.body.status).toBe('healthy');
+      expect(second.body.status).toBe('healthy');
+      expect(healthProbeCalls).toBe(1);
+    } finally {
+      if (prevVitest === undefined) {
+        delete process.env.VITEST;
+      } else {
+        process.env.VITEST = prevVitest;
+      }
+      if (prevNodeEnv === undefined) {
+        delete process.env.NODE_ENV;
+      } else {
+        process.env.NODE_ENV = prevNodeEnv;
+      }
+      app.resetHealthCache();
+    }
+  });
+
+  test('GET /api/health queries PG pool and reports pool diagnostics when pool is configured', async () => {
+    const dbPath = require.resolve('./db');
+    const serverPath = require.resolve('./server');
+    const prevDbExports = require.cache[dbPath].exports;
+    const prevServerCache = require.cache[serverPath];
+
+    const mockPoolQuery = vi.fn().mockResolvedValue({ rows: [{ '?column?': 1 }] });
+    const mockPool = {
+      totalCount: 2,
+      idleCount: 1,
+      waitingCount: 0,
+      query: mockPoolQuery,
+      connect: vi.fn()
+    };
+
+    try {
+      require.cache[dbPath].exports = {
+        ...prevDbExports,
+        pool: mockPool,
+        requirePool: () => mockPool
+      };
+      delete require.cache[serverPath];
+
+      const isolatedApp = require('./server');
+      isolatedApp.resetHealthCache();
+
+      const okRes = await request(isolatedApp).get('/api/health');
+      expect(okRes.status).toBe(200);
+      expect(okRes.body.success).toBe(true);
+      expect(okRes.body.status).toBe('healthy');
+      expect(mockPoolQuery).toHaveBeenCalledWith('SELECT 1');
+      expect(okRes.body.database).toMatchObject({
+        connected: true,
+        status: 'connected',
+        pool: {
+          totalCount: 2,
+          idleCount: 1,
+          waitingCount: 0
+        }
+      });
+      expect(typeof okRes.body.database.latencyMs).toBe('number');
+
+      mockPoolQuery.mockRejectedValueOnce(new Error('PG pool timeout'));
+      const failRes = await request(isolatedApp).get('/api/health');
+      expect(failRes.status).toBe(503);
+      expect(failRes.body.success).toBe(false);
+      expect(failRes.body.status).toBe('unhealthy');
+      expect(failRes.body.database).toMatchObject({
+        connected: false,
+        status: 'disconnected'
+      });
+      expect(JSON.stringify(failRes.body)).not.toContain('PG pool timeout');
+    } finally {
+      require.cache[dbPath].exports = prevDbExports;
+      if (prevServerCache) {
+        require.cache[serverPath] = prevServerCache;
+      } else {
+        delete require.cache[serverPath];
+      }
+    }
   });
 
   test('returns standardized 404 JSON error for unknown routes', async () => {

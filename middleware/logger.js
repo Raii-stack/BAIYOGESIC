@@ -53,6 +53,8 @@ const SENSITIVE_QUERY_PARAMS = new Set([
   'authorization'
 ]);
 
+const BLOCKED_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function redactSensitiveString(value) {
   if (typeof value !== 'string' || value.length === 0) return value;
 
@@ -95,27 +97,25 @@ function sanitize(obj, seen = new WeakSet()) {
   if (Array.isArray(obj)) return obj.map((item) => sanitize(item, seen));
 
   if (obj instanceof Error) {
-    const sanitizedError = {
-      name: obj.name,
-      message: redactSensitiveString(obj.message || '')
-    };
+    const entries = [
+      ['name', obj.name],
+      ['message', redactSensitiveString(obj.message || '')]
+    ];
     for (const [key, value] of Object.entries(obj)) {
+      if (BLOCKED_OBJECT_KEYS.has(key)) continue;
       const keyLower = String(key).toLowerCase();
-      sanitizedError[key] = SENSITIVE_KEYS.has(keyLower) ? '[REDACTED]' : sanitize(value, seen);
+      entries.push([key, SENSITIVE_KEYS.has(keyLower) ? '[REDACTED]' : sanitize(value, seen)]);
     }
-    return sanitizedError;
+    return Object.fromEntries(entries);
   }
 
-  const clean = {};
+  const entries = [];
   for (const [key, value] of Object.entries(obj)) {
+    if (BLOCKED_OBJECT_KEYS.has(key)) continue;
     const keyLower = String(key).toLowerCase();
-    if (SENSITIVE_KEYS.has(keyLower)) {
-      clean[key] = '[REDACTED]';
-    } else {
-      clean[key] = sanitize(value, seen);
-    }
+    entries.push([key, SENSITIVE_KEYS.has(keyLower) ? '[REDACTED]' : sanitize(value, seen)]);
   }
-  return clean;
+  return Object.fromEntries(entries);
 }
 
 function requestLogger(req, res, next) {

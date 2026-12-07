@@ -1,5 +1,9 @@
 const { sanitize, redactUrlQuery, redactSensitiveString } = require('./logger');
 
+function isTestEnv() {
+  return Boolean(process.env.VITEST || process.env.NODE_ENV === 'test');
+}
+
 function asyncHandler(handler) {
   return function wrappedHandler(req, res, next) {
     return Promise.resolve(handler(req, res, next)).catch(next);
@@ -19,6 +23,55 @@ function sanitizeRequestMetadata(req) {
   };
 }
 
+function buildStructuredErrorLog(err, req, statusCode, clientMessage, sanitizedDetails) {
+  const isServerError = statusCode >= 500;
+  const meta = sanitizeRequestMetadata(req);
+  const rawMessage = isServerError ? (err?.message || 'Internal Server Error') : clientMessage;
+  const entry = {
+    level: isServerError ? 'error' : 'warn',
+    timestamp: new Date().toISOString(),
+    method: meta.method,
+    path: meta.url,
+    statusCode,
+    errorName: err?.name || 'Error',
+    errorMessage: redactSensitiveString(rawMessage),
+    ip: meta.ip,
+    user: meta.user
+  };
+
+  if (sanitizedDetails !== undefined) {
+    entry.details = sanitizedDetails;
+  }
+
+  if (meta.body !== undefined) {
+    entry.body = meta.body;
+  }
+
+  // Never emit internal stack traces in production logs; redact embedded credentials in non-prod stacks
+  if (process.env.NODE_ENV !== 'production' && isServerError && err?.stack) {
+    entry.stack = redactSensitiveString(err.stack);
+  }
+
+  return entry;
+}
+
+function logStructuredError(err, req, statusCode, clientMessage, sanitizedDetails) {
+  if (isTestEnv()) {
+    return null;
+  }
+
+  const entry = buildStructuredErrorLog(err, req, statusCode, clientMessage, sanitizedDetails);
+  const serialized = JSON.stringify(entry);
+
+  if (statusCode >= 500) {
+    console.error(serialized);
+  } else {
+    console.warn(serialized);
+  }
+
+  return entry;
+}
+
 function errorHandler(err, req, res, next) {
   if (res.headersSent) {
     return next(err);
@@ -32,36 +85,22 @@ function errorHandler(err, req, res, next) {
     : (err?.apiMessage || err?.message || 'Request failed');
   const sanitizedDetails = err?.details ? sanitize(err.details) : undefined;
 
-  // Structured diagnostic error logging (suppressed during automated unit/integration tests)
-  if (!process.env.VITEST && process.env.NODE_ENV !== 'test') {
-    const timestamp = new Date().toISOString();
-    const meta = sanitizeRequestMetadata(req);
-    const safeErrMessage = redactSensitiveString(err?.message || '');
-    const safeClientMessage = redactSensitiveString(message);
-    const safeStack = err?.stack ? redactSensitiveString(err.stack) : '';
-    const detailsSuffix = sanitizedDetails ? ` | details: ${JSON.stringify(sanitizedDetails)}` : '';
-    const bodySuffix = meta.body ? ` | body: ${JSON.stringify(meta.body)}` : '';
-
-    if (statusCode >= 500) {
-      console.error(
-        `[ERROR] ${timestamp} ${meta.method} ${meta.url} ${statusCode} - ip: ${meta.ip} user: ${meta.user} | Error: ${safeErrMessage}${detailsSuffix}${bodySuffix}`,
-        safeStack ? `\n${safeStack}` : ''
-      );
-    } else {
-      console.warn(
-        `[WARN] ${timestamp} ${meta.method} ${meta.url} ${statusCode} - ip: ${meta.ip} user: ${meta.user} | ${safeClientMessage}${detailsSuffix}${bodySuffix}`
-      );
-    }
-  }
+  logStructuredError(err, req, statusCode, message, sanitizedDetails);
 
   res.status(statusCode).json({
     success: false,
     error: {
       message,
       statusCode,
-      ...(sanitizedDetails ? { details: sanitizedDetails } : {})
+      ...(statusCode < 500 && sanitizedDetails ? { details: sanitizedDetails } : {})
     }
   });
 }
 
-module.exports = { asyncHandler, errorHandler, sanitizeRequestMetadata };
+module.exports = {
+  asyncHandler,
+  errorHandler,
+  sanitizeRequestMetadata,
+  buildStructuredErrorLog,
+  logStructuredError
+};

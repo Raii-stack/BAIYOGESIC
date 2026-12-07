@@ -139,6 +139,31 @@ describe('Logger Sanitization & PII Redaction ([S3-DSO-04], [S3-DSO-05])', () =>
       expect(sanitize(true)).toBe(true);
       expect(sanitize(sampleDate)).toBe(sampleDate);
     });
+
+    test('strips prototype-polluting keys (__proto__, constructor, prototype) on plain objects and Error instances', () => {
+      const payload = JSON.parse(
+        '{"__proto__":{"polluted":true},"constructor":"bad","prototype":"bad","empno":"00001","salary":50000}'
+      );
+      const clean = sanitize(payload);
+
+      expect(clean).toEqual({ empno: '00001', salary: '[REDACTED]' });
+      expect(Object.prototype.hasOwnProperty.call(clean, '__proto__')).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(clean, 'constructor')).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(clean, 'prototype')).toBe(false);
+      expect({}.polluted).toBeUndefined();
+
+      const err = new Error('Failure');
+      Object.defineProperty(err, '__proto__', { value: { polluted: true }, enumerable: true, configurable: true });
+      err.constructor = 'bad';
+      err.prototype = 'bad';
+      err.empno = '00002';
+
+      const cleanErr = sanitize(err);
+      expect(cleanErr).toEqual({ name: 'Error', message: 'Failure', empno: '00002' });
+      expect(Object.prototype.hasOwnProperty.call(cleanErr, '__proto__')).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(cleanErr, 'constructor')).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(cleanErr, 'prototype')).toBe(false);
+    });
   });
 
   describe('String Pattern Redaction (redactSensitiveString & sanitize)', () => {
@@ -309,6 +334,17 @@ describe('Logger Sanitization & PII Redaction ([S3-DSO-04], [S3-DSO-05])', () =>
         expect(combinedLog).not.toContain('dbPass99');
         expect(combinedLog).not.toContain('tok_98765');
         expect(combinedLog).not.toContain('leakKey');
+        const parsedProd = JSON.parse(errorSpy.mock.calls[0][0]);
+        expect(parsedProd.stack).toBeUndefined();
+
+        errorSpy.mockClear();
+        process.env.NODE_ENV = 'development';
+        errorHandler(err, req, res, jest.fn());
+
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        const parsedDev = JSON.parse(errorSpy.mock.calls[0][0]);
+        expect(parsedDev.stack).toContain('postgres://[REDACTED]@db.local:5432/erp');
+        expect(parsedDev.stack).not.toContain('dbPass99');
       } finally {
         errorSpy.mockRestore();
         process.env.NODE_ENV = prevNodeEnv;

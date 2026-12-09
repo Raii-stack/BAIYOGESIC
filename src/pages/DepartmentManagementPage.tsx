@@ -33,6 +33,7 @@ type DepartmentRowProps = {
   department: Department
   canEdit: boolean
   canDelete: boolean
+  canRestore: boolean
   canViewAudit: boolean
   restoringCode: string | null
   onEdit: (department: Department) => void
@@ -44,13 +45,14 @@ const DepartmentTableRow = memo(function DepartmentTableRow({
   department,
   canEdit,
   canDelete,
+  canRestore,
   canViewAudit,
   restoringCode,
   onEdit,
   onArchive,
   onRestore,
 }: DepartmentRowProps) {
-  const showActions = canEdit || canDelete
+  const showActions = canEdit || canDelete || canRestore
 
   return (
     <tr
@@ -131,7 +133,7 @@ const DepartmentTableRow = memo(function DepartmentTableRow({
                   </button>
                 )}
               </>
-            ) : canDelete ? (
+            ) : canRestore ? (
               <button
                 type="button"
                 onClick={() => onRestore(department)}
@@ -164,12 +166,14 @@ export default function DepartmentManagementPage() {
     canEditDepartment,
     canDeleteDepartment,
     canViewAudit,
+    canRestore,
   } = getHrPermissions(user)
 
   const [query, setQuery] = useState("")
   const debouncedQuery = useDebouncedValue(query.trim())
   const searchPending = query.trim() !== debouncedQuery
   const [status, setStatus] = useState<"all" | "active" | "archived">("all")
+  const effectiveStatus = !canViewAudit && status === "archived" ? "all" : status
   const [searchParams, setSearchParams] = useSearchParams()
   const page = Math.max(1, Number(searchParams.get("page") || 1))
   const setPage = useCallback(
@@ -224,7 +228,7 @@ export default function DepartmentManagementPage() {
           page,
           limit: PAGE_SIZE,
           search: debouncedQuery,
-          status,
+          status: effectiveStatus,
         },
         controller.signal,
       )
@@ -249,7 +253,7 @@ export default function DepartmentManagementPage() {
       })
 
     return () => controller.abort()
-  }, [page, debouncedQuery, searchPending, status])
+  }, [page, debouncedQuery, searchPending, effectiveStatus])
 
   const showNotice = (message: string) => {
     setNotice((prev) => ({ id: (prev?.id ?? 0) + 1, message }))
@@ -356,7 +360,7 @@ export default function DepartmentManagementPage() {
 
   const start = pagination.total ? (pagination.page - 1) * pagination.limit + 1 : 0
   const end = pagination.total ? Math.min(start + departments.length - 1, pagination.total) : 0
-  const showActions = canEditDepartment || canDeleteDepartment
+  const showActions = canEditDepartment || canDeleteDepartment || canRestore
   const headings = [
     "Department Code",
     "Department Name",
@@ -400,22 +404,24 @@ export default function DepartmentManagementPage() {
               </span>
             </label>
 
-            <label>
-              <span className="workspace-label">Status</span>
-              <select
-                aria-label="Filter by status"
-                value={status}
-                onChange={(e) => {
-                  setStatus(e.target.value as "all" | "active" | "archived")
-                  setPage(1)
-                }}
-                className="workspace-control"
-              >
-                <option value="all">All statuses</option>
-                <option value="active">Active</option>
-                <option value="archived">Archived</option>
-              </select>
-            </label>
+            {canViewAudit && (
+              <label>
+                <span className="workspace-label">Status</span>
+                <select
+                  aria-label="Filter by status"
+                  value={status}
+                  onChange={(e) => {
+                    setStatus(e.target.value as "all" | "active" | "archived")
+                    setPage(1)
+                  }}
+                  className="workspace-control"
+                >
+                  <option value="all">All statuses</option>
+                  <option value="active">Active</option>
+                  <option value="archived">Archived</option>
+                </select>
+              </label>
+            )}
 
             {canAddDepartment && (
               <button
@@ -484,6 +490,7 @@ export default function DepartmentManagementPage() {
                         department={dept}
                         canEdit={canEditDepartment}
                         canDelete={canDeleteDepartment}
+                        canRestore={canRestore}
                         canViewAudit={canViewAudit}
                         restoringCode={restoringCode}
                         onEdit={handleOpenEdit}
@@ -504,7 +511,7 @@ export default function DepartmentManagementPage() {
                     No departments found
                   </p>
                   <p className="mt-1 text-xs text-slate-500">
-                    {query.trim() || status !== "all"
+                    {query.trim() || (canViewAudit && status !== "all")
                       ? "Try clearing filters or search to view departments."
                       : "Create your first corporate department to get started."}
                   </p>

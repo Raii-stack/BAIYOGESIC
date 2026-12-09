@@ -28,7 +28,7 @@ async function invoke(handler, extra = {}) {
     json(value) { body = value; return this; },
   };
   await handler(
-    { user: { email: 'admin@hope.inc' }, query: {}, params: {}, body: {}, ...extra },
+    { user: { email: 'admin@hope.inc', role: 'admin' }, query: {}, params: {}, body: {}, ...extra },
     res,
     (err) => { error = err; },
   );
@@ -183,5 +183,49 @@ describe('controllers/customer-controller ([S2-DEV-02a])', () => {
     client.query.mockResolvedValue({ rows: [] });
     const missing = await invoke(restoreCustomer, { params: { custno: 'C0001' } });
     expect(missing.error).toMatchObject({ statusCode: 404, message: 'Customer not found' });
+  });
+
+  test('strips stamp and blocks archived queries when user lacks audit.restore', async () => {
+    const nonAuditEmployee = { email: 'staff@hope.inc', role: 'employee', rights: ['customers.access', 'customers.delete'] };
+    const archivedErr = await invoke(listCustomers, {
+      user: nonAuditEmployee,
+      query: { status: 'archived' },
+    });
+    expect(archivedErr.error).toMatchObject({ statusCode: 403, message: 'Audit and restore permission required to view archived records' });
+
+    pool.query.mockResolvedValueOnce({
+      rows: [{ custno: 'C0001', custname: 'Acme', address: '1 Main', payterm: '30D', is_deleted: false, stamp: 'ADD admin', _total: 1 }],
+    });
+    const allRes = await invoke(listCustomers, {
+      user: nonAuditEmployee,
+      query: { status: 'all' },
+    });
+    expect(allRes.statusCode).toBe(200);
+    expect(pool.query.mock.calls[0][0]).toContain('is_deleted = false');
+    expect(pool.query.mock.calls[0][1]).toEqual([25, 0]);
+    expect(allRes.body.data.customers[0]).not.toHaveProperty('stamp');
+
+    client.query.mockImplementation(async (sql) => {
+      if (sql.includes('MAX(')) return { rows: [{ next_number: 12 }] };
+      if (sql.includes('lower(trim(custname))')) return { rows: [] };
+      if (sql.includes('INSERT INTO public.customer')) {
+        return { rows: [{ custno: 'C0012', custname: 'Beta', address: '2 Oak', payterm: 'COD', is_deleted: false, stamp: 'ADD' }] };
+      }
+      return { rows: [] };
+    });
+    const created = await invoke(createCustomer, {
+      user: { email: 'emp@hope.inc', role: 'employee', rights: ['customers.access', 'customers.add'] },
+      body: { custname: 'Beta', address: '2 Oak', payterm: 'COD' },
+    });
+    expect(created.statusCode).toBe(201);
+    expect(created.body.data.customer).not.toHaveProperty('stamp');
+
+    const auditEmployee = { email: 'auditor@hope.inc', role: 'employee', rights: ['customers.access', 'audit.restore'] };
+    pool.query.mockResolvedValueOnce({
+      rows: [{ custno: 'C0001', custname: 'Acme', address: '1 Main', payterm: '30D', is_deleted: true, stamp: 'DEL admin', _total: 1 }],
+    });
+    const withAudit = await invoke(listCustomers, { user: auditEmployee, query: { status: 'archived' } });
+    expect(withAudit.statusCode).toBe(200);
+    expect(withAudit.body.data.customers[0].stamp).toBe('DEL admin');
   });
 });

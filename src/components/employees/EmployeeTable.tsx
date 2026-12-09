@@ -77,6 +77,7 @@ export default function EmployeeTable({
   restoringId,
   canEdit,
   canDelete = false,
+  canRestore = false,
   canViewHistory = false,
   canViewAudit = false,
   canViewSalary = false,
@@ -92,6 +93,7 @@ export default function EmployeeTable({
   restoringId?: string | null
   canEdit: boolean
   canDelete?: boolean
+  canRestore?: boolean
   canViewHistory?: boolean
   canViewAudit?: boolean
   canViewSalary?: boolean
@@ -224,7 +226,7 @@ export default function EmployeeTable({
                               </button>
                             )}
                           </>
-                        ) : canDelete && employee.canManage !== false && onRestore ? (
+                        ) : canRestore && employee.canManage !== false && onRestore ? (
                           <button
                             type="button"
                             onClick={() => onRestore(employee)}

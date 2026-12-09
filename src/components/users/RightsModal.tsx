@@ -1,134 +1,84 @@
 import { useEffect, useState } from "react"
 
-import { departmentPermissionPresets, getDepartmentPermissionPreset, getUserPermissionLabel, permissionGroups, userRoleLabels } from "../../lib/users"
-import type { PermissionGroup, SystemUser, UserRole } from "../../types/user"
+import {
+  departmentPermissionPresets,
+  getDepartmentPermissionPreset,
+  getUserPermissionLabel,
+  groupPresetsByDepartment,
+  permissionGroups,
+  userRoleLabels,
+} from "../../lib/users"
+import type { DepartmentPermissionPreset, SystemUser, UserRole } from "../../types/user"
 import { DashboardIcon } from "../dashboard/DashboardComponents"
-
-function getModulePresetValue(group: PermissionGroup, selectedRights: string[]): string {
-  const actionIds = group.permissions.map((p) => p.id)
-  const allModuleCodes = [group.accessRight, ...actionIds]
-  const currentInModule = allModuleCodes.filter((code) => selectedRights.includes(code))
-
-  if (currentInModule.length === 0) return "none"
-  if (allModuleCodes.every((code) => selectedRights.includes(code))) return "manager"
-
-  const matchesSet = (target: string[]) =>
-    currentInModule.length === target.length &&
-    target.every((code) => currentInModule.includes(code))
-
-  if (matchesSet(group.employeeDefaultIds)) return "employee"
-  if (matchesSet(group.viewerIds)) return "viewer"
-  return "custom"
-}
+import PermissionToggleGrid from "./PermissionToggleGrid"
 
 export default function RightsModal({
   user,
   canAssignAdmin,
+  canCustomizePresets = false,
+  presets = departmentPermissionPresets,
   onClose,
   onSave,
+  onUpdatePreset,
 }: {
   user: SystemUser | null
   canAssignAdmin: boolean
+  canCustomizePresets?: boolean
+  presets?: DepartmentPermissionPreset[]
   onClose: () => void
   onSave: (userId: string, rights: string[], role: UserRole) => Promise<void>
+  onUpdatePreset?: (presetId: string, rights: string[]) => Promise<void>
 }) {
   const [selectedRights, setSelectedRights] = useState<string[]>([])
   const [selectedPresetId, setSelectedPresetId] = useState("")
+  const [basePresetId, setBasePresetId] = useState("")
   const [saving, setSaving] = useState(false)
+  const [savingPreset, setSavingPreset] = useState(false)
   const [error, setError] = useState("")
 
   useEffect(() => {
     const rights = user?.rights ?? []
+    const matchedId = getDepartmentPermissionPreset(rights, presets)?.id ?? ""
     setSelectedRights(rights)
-    setSelectedPresetId(getDepartmentPermissionPreset(rights)?.id ?? "")
+    setSelectedPresetId(matchedId)
+    setBasePresetId(matchedId)
     setSaving(false)
+    setSavingPreset(false)
     setError("")
-  }, [user])
+  }, [presets, user])
 
   useEffect(() => {
     if (!user) return
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !saving) onClose()
+      if (event.key === "Escape" && !saving && !savingPreset) onClose()
     }
 
     window.addEventListener("keydown", closeOnEscape)
     return () => window.removeEventListener("keydown", closeOnEscape)
-  }, [onClose, saving, user])
+  }, [onClose, saving, savingPreset, user])
 
   if (!user) return null
 
   const applyDepartmentPreset = (presetId: string) => {
     setSelectedPresetId(presetId)
-    const preset = departmentPermissionPresets.find((item) => item.id === presetId)
+    setBasePresetId(presetId)
+    const preset = presets.find((item) => item.id === presetId)
     if (!preset) return
     setSelectedRights([...preset.rights])
   }
 
-  const applyModulePreset = (group: PermissionGroup, presetMode: string) => {
-    const actionIds = group.permissions.map((p) => p.id)
-    const allModuleCodes = [group.accessRight, ...actionIds]
+  const handleChangeRights = (updater: (current: string[]) => string[]) => {
     setSelectedPresetId("")
-    setSelectedRights((current) => {
-      const withoutModule = current.filter((code) => !allModuleCodes.includes(code))
-      if (presetMode === "manager") {
-        return [...withoutModule, ...allModuleCodes]
-      }
-      if (presetMode === "employee") {
-        return [...withoutModule, ...group.employeeDefaultIds]
-      }
-      if (presetMode === "viewer") {
-        return [...withoutModule, ...group.viewerIds]
-      }
-      return withoutModule
-    })
-  }
-
-  const toggleModuleAccess = (group: PermissionGroup) => {
-    const actionIds = group.permissions.map((p) => p.id)
-    const allModuleCodes = [group.accessRight, ...actionIds]
-    const isEnabled =
-      selectedRights.includes(group.accessRight) ||
-      actionIds.some((id) => selectedRights.includes(id))
-
-    setSelectedPresetId("")
-    setSelectedRights((current) => {
-      const withoutModule = current.filter((code) => !allModuleCodes.includes(code))
-      return isEnabled ? withoutModule : [...withoutModule, group.accessRight]
-    })
-  }
-
-  const setModuleRights = (group: PermissionGroup, selected: boolean) => {
-    const actionIds = group.permissions.map((p) => p.id)
-    const allModuleCodes = [group.accessRight, ...actionIds]
-    setSelectedPresetId("")
-    setSelectedRights((current) => {
-      const withoutModule = current.filter((right) => !allModuleCodes.includes(right))
-      return selected ? [...withoutModule, ...allModuleCodes] : withoutModule
-    })
-  }
-
-  const toggleRight = (group: PermissionGroup, permissionId: string) => {
-    setSelectedPresetId("")
-    setSelectedRights((current) => {
-      if (current.includes(permissionId)) {
-        return current.filter((right) => right !== permissionId)
-      }
-      const next = [...current, permissionId]
-      if (!next.includes(group.accessRight)) {
-        next.push(group.accessRight)
-      }
-      return next
-    })
+    setSelectedRights(updater)
   }
 
   const actionRightsCount = permissionGroups
     .flatMap((group) => group.permissions.map((p) => p.id))
     .filter((id) => selectedRights.includes(id)).length
 
-  const activePreset = departmentPermissionPresets.find(
-    (item) => item.id === selectedPresetId,
-  )
-  const matchedPreset = getDepartmentPermissionPreset(selectedRights)
+  const activePreset = presets.find((item) => item.id === selectedPresetId)
+  const basePreset = presets.find((item) => item.id === basePresetId)
+  const matchedPreset = getDepartmentPermissionPreset(selectedRights, presets)
   const nextRole: UserRole =
     user.role === "superadmin" || user.role === "it_admin"
       ? user.role
@@ -136,8 +86,10 @@ export default function RightsModal({
         ? "admin"
         : "employee"
 
+  const groupedPresets = groupPresetsByDepartment(presets)
+
   const handleSave = async () => {
-    if (saving) return
+    if (saving || savingPreset) return
     setSaving(true)
     setError("")
     try {
@@ -150,13 +102,27 @@ export default function RightsModal({
     }
   }
 
+  const handleSavePreset = async () => {
+    if (!onUpdatePreset || !basePresetId || saving || savingPreset) return
+    setSavingPreset(true)
+    setError("")
+    try {
+      await onUpdatePreset(basePresetId, selectedRights)
+      setSelectedPresetId(basePresetId)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to update role preset.")
+    } finally {
+      setSavingPreset(false)
+    }
+  }
+
   return (
     <div className="workspace-modal-overlay z-[60]">
       <button
         type="button"
         aria-label="Close rights assignment"
         onClick={() => {
-          if (!saving) onClose()
+          if (!saving && !savingPreset) onClose()
         }}
         className="absolute inset-0 bg-black/45"
       />
@@ -186,7 +152,7 @@ export default function RightsModal({
           <button
             type="button"
             onClick={onClose}
-            disabled={saving}
+            disabled={saving || savingPreset}
             aria-label="Close rights assignment"
             className="workspace-icon-action"
           >
@@ -204,37 +170,37 @@ export default function RightsModal({
                 aria-label="Permission preset configuration"
                 value={selectedPresetId}
                 onChange={(event) => applyDepartmentPreset(event.target.value)}
-                disabled={saving}
+                disabled={saving || savingPreset}
                 className="workspace-control"
               >
                 <option value="">Select a department / role preset…</option>
-                <optgroup label="Sales & CRM Department">
-                  <option value="sales-manager" disabled={!canAssignAdmin}>Sales &amp; CRM — Manager</option>
-                  <option value="sales-employee">Sales &amp; CRM — Employee</option>
-                </optgroup>
-                <optgroup label="Inventory & Products Department">
-                  <option value="inventory-manager" disabled={!canAssignAdmin}>Inventory &amp; Products — Manager</option>
-                  <option value="inventory-employee">Inventory &amp; Products — Employee</option>
-                </optgroup>
-                <optgroup label="Human Resources Department">
-                  <option value="hr-manager" disabled={!canAssignAdmin}>Human Resources — Manager</option>
-                  <option value="hr-employee">Human Resources — Employee</option>
-                </optgroup>
-                <optgroup label="Accounting & Finance Department">
-                  <option value="accounting-manager" disabled={!canAssignAdmin}>Accounting &amp; Finance — Manager</option>
-                  <option value="accounting-employee">Accounting &amp; Finance — Employee</option>
-                </optgroup>
-                <optgroup label="All Departments">
-                  <option value="all-manager" disabled={!canAssignAdmin}>All Departments — Manager (Full Access)</option>
-                  <option value="all-employee">All Departments — Employee (Read-Only)</option>
-                </optgroup>
+                {groupedPresets.map((group) => (
+                  <optgroup
+                    key={group.department}
+                    label={
+                      group.department === "All Departments"
+                        ? group.department
+                        : `${group.department} Department`
+                    }
+                  >
+                    {group.presets.map((preset) => (
+                      <option
+                        key={preset.id}
+                        value={preset.id}
+                        disabled={preset.level === "Manager" && !canAssignAdmin}
+                      >
+                        {preset.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
               </select>
             </label>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => applyDepartmentPreset("all-manager")}
-                disabled={saving || !canAssignAdmin}
+                disabled={saving || savingPreset || !canAssignAdmin}
                 className="workspace-secondary-action"
               >
                 Grant All
@@ -243,9 +209,10 @@ export default function RightsModal({
                 type="button"
                 onClick={() => {
                   setSelectedPresetId("")
+                  setBasePresetId("")
                   setSelectedRights([])
                 }}
-                disabled={saving}
+                disabled={saving || savingPreset}
                 className="workspace-secondary-action"
               >
                 Clear All
@@ -256,6 +223,22 @@ export default function RightsModal({
                 <strong className="font-bold">{activePreset.label}:</strong>{" "}
                 {activePreset.description}
               </p>
+            )}
+            {canCustomizePresets && onUpdatePreset && basePreset && selectedPresetId === "" && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 sm:col-span-2">
+                <p className="text-xs font-medium text-blue-900">
+                  Modified from <strong className="font-bold">{basePreset.label}</strong>.
+                  Save this permission set back to the preset?
+                </p>
+                <button
+                  type="button"
+                  onClick={handleSavePreset}
+                  disabled={saving || savingPreset}
+                  className="workspace-secondary-action"
+                >
+                  {savingPreset ? "Saving preset…" : "Save to Preset"}
+                </button>
+              </div>
             )}
           </div>
 
@@ -277,140 +260,34 @@ export default function RightsModal({
             </div>
           )}
 
-          <div className="mt-5 space-y-4">
-            {permissionGroups.map((group) => {
-              const permissionIds = group.permissions.map((permission) => permission.id)
-              const selectedCount = permissionIds.filter((permissionId) =>
-                selectedRights.includes(permissionId),
-              ).length
-              const moduleEnabled =
-                selectedRights.includes(group.accessRight) || selectedCount > 0
-              const modulePreset = getModulePresetValue(group, selectedRights)
-
-              return (
-                <section
-                  key={group.module}
-                  aria-labelledby={`rights-${group.module.replaceAll(" ", "-")}`}
-                  className="overflow-hidden rounded-md border border-neutral-200"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-4 border-b border-neutral-200 bg-neutral-50 px-4 py-3">
-                    <div className="flex items-center gap-3">
-                      <input
-                        type="checkbox"
-                        checked={moduleEnabled}
-                        onChange={() => toggleModuleAccess(group)}
-                        disabled={saving}
-                        aria-label={`Enable ${group.module} module`}
-                        className="h-4 w-4 rounded border-neutral-300 accent-neutral-800 focus:ring-blue-700"
-                      />
-                      <h3
-                        id={`rights-${group.module.replaceAll(" ", "-")}`}
-                        className="text-sm font-bold text-slate-900"
-                      >
-                        {group.module}
-                      </h3>
-                      <span className="font-mono text-[10px] text-slate-500">
-                        {selectedCount}/{permissionIds.length}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <select
-                        aria-label={`${group.module} role preset`}
-                        value={modulePreset}
-                        onChange={(event) => applyModulePreset(group, event.target.value)}
-                        disabled={saving}
-                        className="workspace-control"
-                      >
-                        <option value="manager">Manager (Full)</option>
-                        <option value="employee">Employee (Standard)</option>
-                        <option value="viewer">Viewer (Read-Only)</option>
-                        <option value="none">No Access</option>
-                        {modulePreset === "custom" && (
-                          <option value="custom">Custom Selection</option>
-                        )}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => setModuleRights(group, true)}
-                        disabled={saving}
-                        className="workspace-text-action"
-                      >
-                        All
-                      </button>
-                      <span className="text-slate-300">/</span>
-                      <button
-                        type="button"
-                        onClick={() => setModuleRights(group, false)}
-                        disabled={saving}
-                        className="workspace-text-action"
-                      >
-                        None
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="grid gap-px bg-slate-200 sm:grid-cols-2 lg:grid-cols-3">
-                    {group.permissions.map((permission) => {
-                      const selected = selectedRights.includes(permission.id)
-
-                      return (
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={selected}
-                          onClick={() => toggleRight(group, permission.id)}
-                          disabled={saving}
-                          key={permission.id}
-                          className={`flex items-center gap-3 bg-white px-4 py-3.5 text-left transition hover:bg-slate-50 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-700 ${
-                            selected ? "text-slate-950" : "text-slate-600"
-                          }`}
-                        >
-                          <span
-                            aria-hidden="true"
-                            className={`relative h-5 w-9 shrink-0 rounded-full border transition ${
-                              selected
-                                ? "border-neutral-800 bg-neutral-800"
-                                : "border-neutral-200 bg-slate-200"
-                            }`}
-                          >
-                            <span
-                              className={`absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform ${
-                                selected
-                                  ? "translate-x-[18px]"
-                                  : "translate-x-0.5"
-                              }`}
-                            />
-                          </span>
-                          <span className="text-xs font-semibold">
-                            {permission.label}
-                          </span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </section>
-              )
-            })}
+          <div className="mt-5">
+            <PermissionToggleGrid
+              selectedRights={selectedRights}
+              disabled={saving || savingPreset}
+              onChangeRights={handleChangeRights}
+            />
           </div>
         </div>
 
         <footer className="workspace-drawer-footer">
           <p className="text-xs text-slate-500">
             {actionRightsCount} action permissions selected · Role after save: {userRoleLabels[nextRole]}
-            <span className="mt-1 block">Permissions: {getUserPermissionLabel({ role: nextRole, rights: selectedRights })}</span>
+            <span className="mt-1 block">
+              Permissions: {getUserPermissionLabel({ role: nextRole, rights: selectedRights }, presets)}
+            </span>
           </p>
           <div className="ml-auto flex gap-3">
             <button
               type="button"
               onClick={onClose}
-              disabled={saving}
+              disabled={saving || savingPreset}
               className="workspace-secondary-action"
             >
               Cancel
             </button>
             <button
               type="button"
-              disabled={saving}
+              disabled={saving || savingPreset}
               onClick={handleSave}
               className="workspace-primary-action"
             >

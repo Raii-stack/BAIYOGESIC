@@ -189,4 +189,23 @@ describe('Employee controller - Account status reflection & filters', () => {
     expect(querySql).toContain('u.status AS user_status');
     expect(querySql).toContain('COALESCE(u.is_blocked, false) AS user_is_blocked');
   });
+
+  test('blocks archived employee queries and strips stamp when user lacks audit.restore', async () => {
+    const nonAudit = { role: 'employee', rights: ['hr.access', 'hr.employee.delete'] };
+    let errorThrown = null;
+    await listEmployees({ query: { status: 'archived' }, user: nonAudit }, { json: vi.fn(), status: vi.fn() }, (err) => { errorThrown = err; });
+    expect(errorThrown).toMatchObject({ statusCode: 403, message: 'Audit and restore permission required to view archived records' });
+
+    let allPayload = null;
+    await listEmployees({ query: { status: 'all' }, user: nonAudit }, { json: (d) => { allPayload = d; }, status: vi.fn() }, (err) => { if (err) throw err; });
+    expect(mockPool.query.mock.calls[0][0]).toContain('e.is_deleted = false');
+    expect(allPayload.data.employees[0]).not.toHaveProperty('stamp');
+
+    mockPool.query.mockImplementation(async () => ({
+      rows: [{ empno: '00001', firstname: 'Archived', lastname: 'User', email: 'a@hope.inc', hiredate: '2023-01-01', is_deleted: true, role: 'employee', stamp: 'DEL' }],
+    }));
+    let notFoundErr = null;
+    await getEmployee({ params: { empno: '00001' }, user: nonAudit }, { json: vi.fn(), status: vi.fn() }, (err) => { notFoundErr = err; });
+    expect(notFoundErr).toMatchObject({ statusCode: 404, message: 'Employee not found' });
+  });
 });

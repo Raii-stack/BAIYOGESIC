@@ -847,5 +847,92 @@ test("admin can re-review rejected accounts but cannot permanently delete them",
   await screen.findByRole("row", { name: "User5 Account", exact: true })
   expect(screen.getByRole("button", { name: "Re-review User5 Account" })).toBeInTheDocument()
   expect(screen.queryByRole("button", { name: "Permanently delete User5 Account" })).not.toBeInTheDocument()
+  expect(screen.queryByRole("tab", { name: "Role Presets" })).not.toBeInTheDocument()
+})
+
+test("superadmin and it_admin can customize and reset role presets via Role Presets tab and Save to Preset", async () => {
+  let presets = departmentPermissionPresets.map((p) => ({ ...p, rights: [...p.rights], isCustomized: false }))
+  const targetUser = makeUser(3, "employee", false)
+
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://localhost")
+    if (url.pathname === "/api/auth/session") {
+      return success({ user: { ...adminSession, role: "it_admin", rights: [] } })
+    }
+    if (url.pathname === "/api/users/options") {
+      return success({ availableEmployees: [], rolePresets: presets })
+    }
+    if (url.pathname === "/api/users/presets" && (!init?.method || init.method === "GET")) {
+      return success({ presets })
+    }
+    if (url.pathname === "/api/users/presets/sales-employee" && init?.method === "PUT") {
+      const body = JSON.parse(String(init.body))
+      presets = presets.map((p) =>
+        p.id === "sales-employee"
+          ? {
+              ...p,
+              label: body.label ?? p.label,
+              description: body.description ?? p.description,
+              rights: body.rights,
+              isCustomized: true,
+            }
+          : p,
+      )
+      return success({ preset: presets.find((p) => p.id === "sales-employee")!, presets })
+    }
+    if (url.pathname === "/api/users/presets/sales-employee/reset" && init?.method === "POST") {
+      const def = departmentPermissionPresets.find((p) => p.id === "sales-employee")!
+      presets = presets.map((p) =>
+        p.id === "sales-employee" ? { ...def, rights: [...def.rights], isCustomized: false } : p,
+      )
+      return success({ preset: presets.find((p) => p.id === "sales-employee")!, presets })
+    }
+    if (url.pathname === "/api/users" && (!init?.method || init.method === "GET")) {
+      return success({ users: [targetUser], pagination: { page: 1, limit: 10, total: 1, totalPages: 1 } })
+    }
+    throw new Error(`Unexpected request: ${url.pathname}`)
+  })
+  vi.stubGlobal("fetch", fetchMock)
+  const user = userEvent.setup()
+
+  render(
+    <MemoryRouter>
+      <AuthProvider>
+        <UserManagementPage />
+      </AuthProvider>
+    </MemoryRouter>,
+  )
+
+  expect(await screen.findByRole("tab", { name: "Role Presets" })).toBeInTheDocument()
+  expect(screen.queryByRole("tab", { name: "Audit Logs" })).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole("tab", { name: "Role Presets" }))
+  const presetSelector = await screen.findByLabelText("Preset to customize")
+  await user.selectOptions(presetSelector, "sales-employee")
+  const auditSwitch = screen.getByRole("switch", { name: "View Audit Stamps & Restore Deleted Records" })
+  expect(auditSwitch).toHaveAttribute("aria-checked", "false")
+  await user.click(auditSwitch)
+  expect(auditSwitch).toHaveAttribute("aria-checked", "true")
+
+  await user.clear(screen.getByLabelText("Preset label"))
+  await user.type(screen.getByLabelText("Preset label"), "Sales Staff + Audit")
+  await user.click(screen.getByRole("button", { name: "Save Preset" }))
+
+  expect(await screen.findByRole("status")).toHaveTextContent("Sales Staff + Audit preset updated successfully.")
+  expect(screen.getByText("Customized")).toBeInTheDocument()
+
+  await user.click(screen.getByRole("button", { name: "Reset to Default" }))
+  expect(await screen.findByRole("status")).toHaveTextContent("Sales & CRM — Employee preset reset to default.")
+  expect(screen.getByText("Default")).toBeInTheDocument()
+
+  // Also test "Save to Preset" inline inside RightsModal
+  await user.click(screen.getByRole("tab", { name: "User Accounts" }))
+  await user.click(await screen.findByRole("button", { name: "Rights for User3 Account" }))
+  const dialog = screen.getByRole("dialog", { name: /Rights — User3 Account/ })
+  await user.selectOptions(within(dialog).getByLabelText("Permission preset configuration"), "sales-employee")
+  await user.click(within(dialog).getByRole("switch", { name: "View Audit Stamps & Restore Deleted Records" }))
+  const saveToPresetBtn = within(dialog).getByRole("button", { name: "Save to Preset" })
+  await user.click(saveToPresetBtn)
+  expect(await screen.findByRole("status")).toHaveTextContent("Sales & CRM — Employee preset updated successfully.")
 })
 

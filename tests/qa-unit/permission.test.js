@@ -1,4 +1,4 @@
-const { requirePermission, isSuperAdminRole, isAdminOrSuperAdmin } = require('../../middleware/permissions.js'); // TODO: use the real file name
+const { requirePermission, isSuperAdminRole, isAdminOrSuperAdmin, canViewAuditStamp } = require('../../middleware/permissions.js'); // TODO: use the real file name
 
 // Runs the middleware with a fake request and response, no server needed
 function run(user, moduleName, action) {
@@ -153,5 +153,46 @@ describe('role helpers', () => {
     expect(isAdminOrSuperAdmin('admin')).toBe(true);
     expect(isAdminOrSuperAdmin('superadmin')).toBe(true);
     expect(isAdminOrSuperAdmin('user')).toBe(false);
+  });
+});
+
+describe('audit.restore and canViewAuditStamp across all roles', () => {
+  test.each(['superadmin', 'administrator'])('%s without custom restrictions has restore and audit stamp access', (role) => {
+    allow({ role }, 'CRM', 'restore');
+    allow({ role }, 'Inventory', 'restore');
+    allow({ role }, 'HR', 'restore');
+    allow({ role }, 'Sales', 'restore');
+    expect(canViewAuditStamp({ role })).toBe(true);
+  });
+
+  test('admin with granular rights excluding audit.restore loses restore and audit stamps', () => {
+    const restrictedAdmin = { role: 'admin', rights: ['customers.access', 'customers.delete', 'sales.access', 'sales.delete'] };
+    deny(restrictedAdmin, 'CRM', 'restore');
+    deny(restrictedAdmin, 'Sales', 'restore');
+    expect(canViewAuditStamp(restrictedAdmin)).toBe(false);
+  });
+
+  test('admin or employee with audit.restore can restore only modules they can access', () => {
+    const restorer = { role: 'employee', rights: ['customers.access', 'audit.restore'] };
+    allow(restorer, 'CRM', 'restore');
+    deny(restorer, 'Inventory', 'restore');
+    deny(restorer, 'HR', 'restore');
+    deny(restorer, 'Sales', 'restore');
+    expect(canViewAuditStamp(restorer)).toBe(true);
+  });
+
+  test('it_admin has no ERP restore or audit stamp access', () => {
+    deny({ role: 'it_admin' }, 'CRM', 'restore');
+    deny({ role: 'it_admin' }, 'HR', 'restore');
+    expect(canViewAuditStamp({ role: 'it_admin' })).toBe(false);
+  });
+
+  test('standard user/employee with delete rights alone cannot restore or view audit stamps', () => {
+    const deleter = { role: 'employee', rights: ['customers.delete', 'products.delete', 'hr.employee.delete', 'sales.delete'] };
+    deny(deleter, 'CRM', 'restore');
+    deny(deleter, 'Inventory', 'restore');
+    deny(deleter, 'HR', 'restore');
+    deny(deleter, 'Sales', 'restore');
+    expect(canViewAuditStamp(deleter)).toBe(false);
   });
 });

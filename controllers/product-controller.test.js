@@ -29,7 +29,7 @@ async function invoke(handler, extra = {}) {
     json(value) { body = value; return this; },
   };
   await handler(
-    { user: { email: 'admin@hope.inc', sub: 'user-1' }, query: {}, params: {}, body: {}, ...extra },
+    { user: { email: 'admin@hope.inc', role: 'admin', sub: 'user-1' }, query: {}, params: {}, body: {}, ...extra },
     res,
     (err) => { error = err; },
   );
@@ -162,5 +162,30 @@ describe('controllers/product-controller ([S2-DEV-03a])', () => {
     const auditCall = client.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO public.audit_log'));
     expect(auditCall[1][1]).toContain('"price":18');
     expect(auditCall[1][2]).toContain('"event":"PRICE_UPDATE"');
+  });
+
+  test('strips stamp and blocks archived product and price history access without audit.restore', async () => {
+    const nonAudit = { email: 'emp@hope.inc', role: 'employee', sub: 'u-2', rights: ['products.access', 'products.delete'] };
+    const archivedList = await invoke(listProducts, { user: nonAudit, query: { status: 'archived' } });
+    expect(archivedList.error).toMatchObject({ statusCode: 403, message: 'Insufficient permissions' });
+
+    pool.query.mockResolvedValueOnce({
+      rows: [{ prodcode: 'PX0001', description: 'Pain Relief', unit: 'pc', is_deleted: false, stamp: 'ADD admin', unitprice: '12.50', effdate: '2026-10-01', _total: 1 }],
+    });
+    const listAll = await invoke(listProducts, { user: nonAudit, query: { status: 'all' } });
+    expect(listAll.statusCode).toBe(200);
+    expect(pool.query.mock.calls[0][1]).toEqual([false, 25, 0]);
+    expect(listAll.body.data.products[0]).not.toHaveProperty('stamp');
+
+    pool.query.mockResolvedValueOnce({ rows: [{ is_deleted: true }] });
+    const hiddenPriceHist = await invoke(getPriceHistory, { user: nonAudit, params: { prodcode: 'PX0001' } });
+    expect(hiddenPriceHist.error).toMatchObject({ statusCode: 404, message: 'Product not found' });
+
+    pool.query
+      .mockResolvedValueOnce({ rows: [{ is_deleted: false }] })
+      .mockResolvedValueOnce({ rows: [{ prodcode: 'PX0001', effdate: '2026-11-01', unitprice: '15.00', price: '15.00', is_deleted: false, stamp: 'ADD admin' }] });
+    const activePrices = await invoke(getPriceHistory, { user: nonAudit, params: { prodcode: 'PX0001' } });
+    expect(activePrices.statusCode).toBe(200);
+    expect(activePrices.body.data.prices[0]).not.toHaveProperty('stamp');
   });
 });

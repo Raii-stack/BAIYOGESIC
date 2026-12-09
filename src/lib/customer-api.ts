@@ -7,7 +7,7 @@ type CustomerRow = {
   address: string
   payterm: PaymentTerm
   is_deleted: boolean
-  stamp: string
+  stamp?: string
 }
 
 export type CustomerPagination = {
@@ -63,7 +63,7 @@ export function toCustomer(row: CustomerRow): Customer {
     address: row.address,
     paymentTerm: row.payterm,
     status: row.is_deleted ? "Inactive" : "Active",
-    stamp: row.stamp,
+    stamp: row.stamp || "",
   }
 }
 

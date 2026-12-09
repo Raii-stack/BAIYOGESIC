@@ -1,7 +1,14 @@
 const { requirePool } = require('../db');
 const { asyncHandler } = require('../middleware/error-handler');
+const { canViewAuditStamp } = require('../middleware/permissions');
 
 const { peopleScope, assertPerson, assertDepartment, canViewSalary } = require('../lib/people-access');
+
+function omitStamp(row, allowAudit) {
+  if (!row || allowAudit) return row;
+  const { stamp: _stamp, ...rest } = row;
+  return rest;
+}
 
 function requestError(message, statusCode) {
   const error = new Error(message);
@@ -44,6 +51,7 @@ LEFT JOIN LATERAL (
 ) u ON true`;
 
 const listEmployees = asyncHandler(async (req, res) => {
+  const allowAudit = canViewAuditStamp(req.user);
   const page = positiveInteger(req.query.page, 1, 100000);
   const limit = positiveInteger(req.query.limit, 10, 100);
   const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
@@ -52,6 +60,9 @@ const listEmployees = asyncHandler(async (req, res) => {
   const status = typeof req.query.status === 'string' ? req.query.status.trim().toLowerCase() : 'all';
   if (!['all', 'active', 'separated', 'archived', 'blocked', 'disabled', 'rejected', 'pending'].includes(status)) {
     throw requestError('Invalid employee status', 400);
+  }
+  if (!allowAudit && status === 'archived') {
+    throw requestError('Audit and restore permission required to view archived records', 403);
   }
   const values = [];
   const filters = [peopleScope(req.user, 'e.empno')];
@@ -73,6 +84,8 @@ const listEmployees = asyncHandler(async (req, res) => {
     filters.push("e.is_deleted = false AND u.status = 'pending'");
   } else if (status === 'active') {
     filters.push("e.is_deleted = false AND e.sepdate IS NULL AND COALESCE(u.is_blocked, false) = false AND (u.status IS NULL OR u.status = 'active')");
+  } else if (!allowAudit) {
+    filters.push('e.is_deleted = false');
   }
   const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
   const from = `FROM public.employee e ${latestJob} ${where}`;
@@ -90,7 +103,7 @@ const listEmployees = asyncHandler(async (req, res) => {
       const countRes = await requirePool().query(`SELECT count(*)::integer AS total ${from}`, values);
       total = countRes.rows[0] ? countRes.rows[0].total : 0;
     }
-    const cleanRows = records.rows.map(({ _total, ...row }) => row);
+    const cleanRows = records.rows.map(({ _total, ...row }) => omitStamp(row, allowAudit));
     return res.json({ success: true, data: {
       employees: cleanRows,
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }
@@ -102,7 +115,7 @@ const listEmployees = asyncHandler(async (req, res) => {
   ]);
   const total = count.rows[0].total;
   res.json({ success: true, data: {
-    employees: records.rows,
+    employees: records.rows.map((row) => omitStamp(row, allowAudit)),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }
   } });
 });
@@ -137,9 +150,10 @@ async function recordSalaryViewAudit(empno, user) {
 }
 
 const getEmployee = asyncHandler(async (req, res) => {
+  const allowAudit = canViewAuditStamp(req.user);
   await assertPerson(requirePool(), req.user, req.params.empno);
   const record = await requirePool().query(`SELECT ${employeeSelect(canViewSalary(req.user), req.user)} FROM public.employee e ${latestJob} WHERE e.empno = $1`, [req.params.empno]);
-  if (!record.rows[0]) throw requestError('Employee not found', 404);
+  if (!record.rows[0] || (!allowAudit && record.rows[0].is_deleted)) throw requestError('Employee not found', 404);
   const history = await requirePool().query(`SELECT h.empno, h.jobcode, h.deptcode, h.effdate::text AS effdate,
     j.jobdesc, d.deptname, ${canViewSalary(req.user) ? 'h.salary' : 'NULL::numeric'} AS salary, h.stamp
     FROM public.jobhistory h
@@ -149,10 +163,17 @@ const getEmployee = asyncHandler(async (req, res) => {
   if (Boolean(req.user && canViewSalary(req.user))) {
       recordSalaryViewAudit(req.params.empno, req.user);
     }
-    res.json({ success: true, data: { employee: record.rows[0], history: history.rows } });
+    res.json({
+      success: true,
+      data: {
+        employee: omitStamp(record.rows[0], allowAudit),
+        history: history.rows.map((row) => omitStamp(row, allowAudit))
+      }
+    });
 });
 
 const getJobHistory = asyncHandler(async (req, res) => {
+  const allowAudit = canViewAuditStamp(req.user);
   const empno = String(req.params?.empno || '').trim();
   if (!empno) throw requestError('Employee number is required', 400);
 
@@ -160,7 +181,9 @@ const getJobHistory = asyncHandler(async (req, res) => {
     'SELECT empno, is_deleted FROM public.employee WHERE empno = $1',
     [empno]
   );
-  if (!employeeResult.rows.length) throw requestError('Employee not found', 404);
+  if (!employeeResult.rows.length || (!allowAudit && employeeResult.rows[0].is_deleted)) {
+    throw requestError('Employee not found', 404);
+  }
 
   const salaryAllowed = Boolean(req.user && canViewSalary(req.user));
   const historyResult = await requirePool().query(
@@ -180,12 +203,13 @@ const getJobHistory = asyncHandler(async (req, res) => {
     recordSalaryViewAudit(empno, req.user);
   }
 
+  const cleanHistory = historyResult.rows.map((row) => omitStamp(row, allowAudit));
   res.json({
     success: true,
     data: {
       empno,
-      history: historyResult.rows,
-      jobHistory: historyResult.rows
+      history: cleanHistory,
+      jobHistory: cleanHistory
     }
   });
 });
@@ -349,7 +373,8 @@ const recordPromotion = asyncHandler(async (req, res) => {
       return { historyRow, employeeRow };
     });
 
-    const formattedPromotion = {
+    const allowAudit = canViewAuditStamp(req.user);
+    const formattedPromotion = omitStamp({
       empno: result.historyRow.empno || empno,
       jobcode: result.historyRow.jobcode || jobcode,
       deptcode: result.historyRow.deptcode || deptcode,
@@ -358,7 +383,7 @@ const recordPromotion = asyncHandler(async (req, res) => {
       salary: Number(result.historyRow.salary ?? salary),
       is_deleted: Boolean(result.historyRow.is_deleted),
       stamp: result.historyRow.stamp || null
-    };
+    }, allowAudit);
 
     res.status(201).json({
       success: true,
@@ -366,7 +391,7 @@ const recordPromotion = asyncHandler(async (req, res) => {
         empno,
         promotion: formattedPromotion,
         jobHistory: formattedPromotion,
-        employee: result.employeeRow
+        employee: omitStamp(result.employeeRow, allowAudit)
       }
     });
   } catch (error) {
@@ -544,12 +569,16 @@ const restoreEmployee = asyncHandler(async (req, res) => {
 });
 
 const listJobs = asyncHandler(async (req, res) => {
+  const allowAudit = canViewAuditStamp(req.user);
   const page = positiveInteger(req?.query?.page, 1, 100000);
   const limit = positiveInteger(req?.query?.limit, 10, 100);
   const search = typeof req?.query?.search === 'string' ? req.query.search.trim() : '';
   const defaultStatus = req?.baseUrl === '/api/jobs' ? 'active' : 'all';
   const status = typeof req?.query?.status === 'string' ? req.query.status.trim().toLowerCase() : defaultStatus;
   if (!['all', 'active', 'archived'].includes(status)) throw requestError('Invalid status filter', 400);
+  if (!allowAudit && status === 'archived') {
+    throw requestError('Audit and restore permission required to view archived records', 403);
+  }
   const values = [];
   const filters = [];
   if (search) {
@@ -559,6 +588,8 @@ const listJobs = asyncHandler(async (req, res) => {
   if (status !== 'all') {
     values.push(status === 'archived');
     filters.push(`j.is_deleted = $${values.length}`);
+  } else if (!allowAudit) {
+    filters.push('j.is_deleted = false');
   }
   const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
   const [count, records] = await Promise.all([
@@ -587,11 +618,11 @@ const listJobs = asyncHandler(async (req, res) => {
     )
   ]);
   const total = count.rows[0]?.total ?? records.rows.length;
-  const jobs = records.rows.map((row) => ({
+  const jobs = records.rows.map((row) => omitStamp({
     ...row,
     employee_count: Number(row.employee_count ?? row.employeeCount ?? 0),
     employeeCount: Number(row.employee_count ?? row.employeeCount ?? 0)
-  }));
+  }, allowAudit));
   res.json({ success: true, data: { jobs, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } } });
 });
 
@@ -617,7 +648,7 @@ const createJob = asyncHandler(async (req, res) => {
       const result = await client.query('INSERT INTO public.job (jobcode, jobdesc, is_deleted) VALUES ($1, $2, false) RETURNING jobcode, jobdesc, is_deleted, stamp', [jobcode, jobdesc]);
       return result.rows[0];
     });
-    res.status(201).json({ success: true, data: { job } });
+    res.status(201).json({ success: true, data: { job: omitStamp(job, canViewAuditStamp(req.user)) } });
   } catch (error) {
     if (error.code === '23505') throw requestError('A job with that code or title already exists', 400);
     throw error;
@@ -642,7 +673,7 @@ const updateJob = asyncHandler(async (req, res) => {
     return result.rows[0] || null;
   });
   if (!job) throw requestError('Job not found', 404);
-  res.json({ success: true, data: { job } });
+  res.json({ success: true, data: { job: omitStamp(job, canViewAuditStamp(req.user)) } });
 });
 
 const archiveJob = asyncHandler(async (req, res) => {
@@ -670,7 +701,7 @@ const archiveJob = asyncHandler(async (req, res) => {
     throw error;
   }
   if (!job) throw requestError('Job not found', 404);
-  res.json({ success: true, data: { job } });
+  res.json({ success: true, data: { job: omitStamp(job, canViewAuditStamp(req.user)) } });
 });
 
 const restoreJob = asyncHandler(async (req, res) => {
@@ -685,12 +716,16 @@ const restoreJob = asyncHandler(async (req, res) => {
 });
 
 const listDepartments = asyncHandler(async (req, res) => {
+  const allowAudit = canViewAuditStamp(req.user);
   const page = positiveInteger(req?.query?.page, 1, 100000);
   const limit = positiveInteger(req?.query?.limit, 10, 100);
   const search = typeof req?.query?.search === 'string' ? req.query.search.trim() : '';
   const defaultStatus = req?.baseUrl === '/api/departments' ? 'active' : 'all';
   const status = typeof req?.query?.status === 'string' ? req.query.status.trim().toLowerCase() : defaultStatus;
   if (!['all', 'active', 'archived'].includes(status)) throw requestError('Invalid status filter', 400);
+  if (!allowAudit && status === 'archived') {
+    throw requestError('Audit and restore permission required to view archived records', 403);
+  }
   const values = [];
   const filters = [];
   if (search) {
@@ -700,6 +735,8 @@ const listDepartments = asyncHandler(async (req, res) => {
   if (status !== 'all') {
     values.push(status === 'archived');
     filters.push(`d.is_deleted = $${values.length}`);
+  } else if (!allowAudit) {
+    filters.push('d.is_deleted = false');
   }
   const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
   const [count, records] = await Promise.all([
@@ -728,11 +765,11 @@ const listDepartments = asyncHandler(async (req, res) => {
     )
   ]);
   const total = count.rows[0]?.total ?? records.rows.length;
-  const departments = records.rows.map((row) => ({
+  const departments = records.rows.map((row) => omitStamp({
     ...row,
     employee_count: Number(row.employee_count ?? row.employeeCount ?? 0),
     employeeCount: Number(row.employee_count ?? row.employeeCount ?? 0)
-  }));
+  }, allowAudit));
   res.json({ success: true, data: { departments, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } } });
 });
 
@@ -758,7 +795,7 @@ const createDepartment = asyncHandler(async (req, res) => {
       const result = await client.query('INSERT INTO public.department (deptcode, deptname, is_deleted) VALUES ($1, $2, false) RETURNING deptcode, deptname, is_deleted, stamp', [deptcode, deptname]);
       return result.rows[0];
     });
-    res.status(201).json({ success: true, data: { department } });
+    res.status(201).json({ success: true, data: { department: omitStamp(department, canViewAuditStamp(req.user)) } });
   } catch (error) {
     if (error.code === '23505') throw requestError('A department with that code or name already exists', 400);
     throw error;
@@ -783,7 +820,7 @@ const updateDepartment = asyncHandler(async (req, res) => {
     return result.rows[0] || null;
   });
   if (!department) throw requestError('Department not found', 404);
-  res.json({ success: true, data: { department } });
+  res.json({ success: true, data: { department: omitStamp(department, canViewAuditStamp(req.user)) } });
 });
 
 const archiveDepartment = asyncHandler(async (req, res) => {
@@ -811,7 +848,7 @@ const archiveDepartment = asyncHandler(async (req, res) => {
     throw error;
   }
   if (!department) throw requestError('Department not found', 404);
-  res.json({ success: true, data: { department } });
+  res.json({ success: true, data: { department: omitStamp(department, canViewAuditStamp(req.user)) } });
 });
 
 const restoreDepartment = asyncHandler(async (req, res) => {

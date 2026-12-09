@@ -40,6 +40,33 @@ export type PermissionGroup = {
   }[]
 }
 
+export type UserPagination = {
+  page: number
+  limit: number
+  total: number
+  totalPages: number
+}
+
+export type UserCreateInput = {
+  empno?: string
+  firstName: string
+  lastName: string
+  email: string
+  role: UserRole
+  password: string
+  mustChangePassword?: boolean
+  rights?: string[]
+}
+
+export type UserUpdateInput = {
+  firstName: string
+  lastName: string
+  email: string
+  role: UserRole
+  password?: string
+  mustChangePassword?: boolean
+}
+
 export type DepartmentPermissionPreset = {
   id: string
   department: string
@@ -47,4 +74,5 @@ export type DepartmentPermissionPreset = {
   label: string
   description: string
   rights: string[]
+  isCustomized?: boolean
 }

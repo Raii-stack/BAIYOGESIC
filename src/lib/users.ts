@@ -7,16 +7,35 @@ export const userRoleLabels: Record<UserRole, string> = {
   employee: "Employee",
 }
 
-export function getDepartmentPermissionPreset(rights: string[]) {
+export function groupPresetsByDepartment(presets: DepartmentPermissionPreset[]) {
+  const groups = new Map<string, DepartmentPermissionPreset[]>()
+  for (const preset of presets) {
+    const existing = groups.get(preset.department)
+    if (existing) existing.push(preset)
+    else groups.set(preset.department, [preset])
+  }
+  return Array.from(groups.entries()).map(([department, items]) => ({
+    department,
+    presets: items,
+  }))
+}
+
+export function getDepartmentPermissionPreset(
+  rights: string[],
+  presets: DepartmentPermissionPreset[] = departmentPermissionPresets,
+) {
   const selected = new Set(rights)
-  return departmentPermissionPresets.find(
+  return presets.find(
     (preset) => preset.rights.length === selected.size && preset.rights.every((right) => selected.has(right)),
   )
 }
 
-export function getUserPermissionLabel(user: Pick<SystemUser, "role" | "rights">): string {
+export function getUserPermissionLabel(
+  user: Pick<SystemUser, "role" | "rights">,
+  presets: DepartmentPermissionPreset[] = departmentPermissionPresets,
+): string {
   if (user.role === "it_admin") return "Account administration only"
-  const preset = getDepartmentPermissionPreset(user.rights)
+  const preset = getDepartmentPermissionPreset(user.rights, presets)
   if (preset) return preset.label
   if (user.rights.length > 0) return "Custom permissions"
   return user.role === "employee" ? "No permissions assigned" : "All Departments — Full Access"
@@ -132,12 +151,25 @@ export const permissionGroups: PermissionGroup[] = [
       { id: "reports.top-sales", label: "Top Sales" },
     ],
   },
+  {
+    module: "Audit & Record Recovery",
+    accessRight: "audit.restore",
+    employeeDefaultIds: [],
+    viewerIds: [],
+    permissions: [
+      { id: "audit.restore", label: "View Audit Stamps & Restore Deleted Records" },
+    ],
+  },
 ]
 
-export const ALL_RIGHT_CODES = permissionGroups.flatMap((group) => [
-  group.accessRight,
-  ...group.permissions.map((p) => p.id),
-])
+export const ALL_RIGHT_CODES = Array.from(
+  new Set(
+    permissionGroups.flatMap((group) => [
+      group.accessRight,
+      ...group.permissions.map((p) => p.id),
+    ]),
+  ),
+)
 
 export const departmentPermissionPresets: DepartmentPermissionPreset[] = [
   {
@@ -167,6 +199,7 @@ export const departmentPermissionPresets: DepartmentPermissionPreset[] = [
       "reports.product-master",
       "reports.top-products",
       "reports.top-sales",
+      "audit.restore",
     ],
   },
   {
@@ -212,6 +245,7 @@ export const departmentPermissionPresets: DepartmentPermissionPreset[] = [
       "reports.access",
       "reports.product-master",
       "reports.top-products",
+      "audit.restore",
     ],
   },
   {
@@ -257,6 +291,7 @@ export const departmentPermissionPresets: DepartmentPermissionPreset[] = [
       "reports.active-employees",
       "reports.all-employees",
       "reports.job-history",
+      "audit.restore",
     ],
   },
   {
@@ -306,6 +341,7 @@ export const departmentPermissionPresets: DepartmentPermissionPreset[] = [
       "reports.all-employees",
       "reports.job-history",
       "reports.top-sales",
+      "audit.restore",
     ],
   },
   {
@@ -351,3 +387,5 @@ export const departmentPermissionPresets: DepartmentPermissionPreset[] = [
     ],
   },
 ]
+
+export const defaultDepartmentPermissionPresets = departmentPermissionPresets

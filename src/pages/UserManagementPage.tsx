@@ -9,18 +9,20 @@ import UserPanel from "../components/users/UserPanel"
 import UserTable from "../components/users/UserTable"
 import DeleteUserModal from "../components/users/DeleteUserModal"
 import AuditLogViewer from "../components/users/AuditLogViewer"
+import RolePresetsEditor from "../components/users/RolePresetsEditor"
 import useDebouncedValue from "../hooks/useDebouncedValue"
 import usePageQuery from "../hooks/usePageQuery"
 import DashboardLayout from "../layouts/DashboardLayout"
 import { isAdminRole, isSuperAdminRole } from "../lib/auth"
-import { userRoleLabels } from "../lib/users"
+import { canViewAuditAndRestore } from "../lib/rbac"
+import { departmentPermissionPresets, userRoleLabels } from "../lib/users"
 import {
   userApi,
   type UserCreateInput,
   type UserPagination,
   type UserUpdateInput,
 } from "../lib/user-api"
-import type { AvailableEmployee, SystemUser, UserRole } from "../types/user"
+import type { AvailableEmployee, DepartmentPermissionPreset, SystemUser, UserRole } from "../types/user"
 
 const PAGE_SIZE = 10
 const emptyPagination: UserPagination = { page: 1, limit: PAGE_SIZE, total: 0, totalPages: 0 }
@@ -32,11 +34,15 @@ export default function UserManagementPage() {
   const handledNotification = useRef<unknown>(null)
   const isSuperAdmin = isSuperAdminRole(currentUser?.role)
   const isItAdmin = currentUser?.role === "it_admin"
+  const canCustomizePresets = isSuperAdmin || isItAdmin
   const approvalOnly = !isAdminRole(currentUser?.role) && !isItAdmin
   const currentUserId = String(currentUser?.userId ?? "")
-  const [activeView, setActiveView] = useState<"users" | "audit">(() =>
-    searchParams.get("view") === "audit" && isSuperAdmin ? "audit" : "users",
-  )
+  const [activeView, setActiveView] = useState<"users" | "presets" | "audit">(() => {
+    const view = searchParams.get("view")
+    if (view === "audit" && isSuperAdmin) return "audit"
+    if (view === "presets" && canCustomizePresets) return "presets"
+    return "users"
+  })
 
   const [query, setQuery] = useState(() => searchParams.get("search") || "")
   const debouncedQuery = useDebouncedValue(query.trim())
@@ -47,6 +53,8 @@ export default function UserManagementPage() {
   const [users, setUsers] = useState<SystemUser[]>([])
   const [pagination, setPagination] = useState<UserPagination>(emptyPagination)
   const [availableEmployees, setAvailableEmployees] = useState<AvailableEmployee[]>([])
+  const [rolePresets, setRolePresets] = useState<DepartmentPermissionPreset[]>(departmentPermissionPresets)
+  const [presetsLoading, setPresetsLoading] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState("")
   const [refresh, setRefresh] = useState(0)
@@ -89,6 +97,9 @@ export default function UserManagementPage() {
       .then((result) => {
         if (!controller.signal.aborted) {
           setAvailableEmployees(result.availableEmployees)
+          if (Array.isArray(result.rolePresets) && result.rolePresets.length > 0) {
+            setRolePresets(result.rolePresets)
+          }
         }
       })
       .catch(() => {
@@ -96,6 +107,26 @@ export default function UserManagementPage() {
       })
     return () => controller.abort()
   }, [refresh, activeView, approvalOnly, currentUser?.userId])
+
+  useEffect(() => {
+    if (activeView !== "presets" || !canCustomizePresets) return
+    const controller = new AbortController()
+    setPresetsLoading(true)
+    userApi
+      .presets(controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted && Array.isArray(result.presets) && result.presets.length > 0) {
+          setRolePresets(result.presets)
+        }
+      })
+      .catch(() => {
+        // Fall back to default/loaded presets
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setPresetsLoading(false)
+      })
+    return () => controller.abort()
+  }, [activeView, canCustomizePresets])
 
   useEffect(() => {
     if (activeView !== "users" || !currentUser) return
@@ -264,6 +295,32 @@ export default function UserManagementPage() {
     showNotice("User permissions updated successfully.")
   }
 
+  const handleSavePreset = async (
+    presetId: string,
+    payload: { label: string; description: string; rights: string[] },
+  ) => {
+    const result = await userApi.updatePreset(presetId, payload)
+    setRolePresets(result.presets)
+    showNotice(`${result.preset.label} preset updated successfully.`)
+  }
+
+  const handleUpdatePresetRights = async (presetId: string, rights: string[]) => {
+    const current = rolePresets.find((preset) => preset.id === presetId)
+    const result = await userApi.updatePreset(presetId, {
+      label: current?.label,
+      description: current?.description,
+      rights,
+    })
+    setRolePresets(result.presets)
+    showNotice(`${result.preset.label} preset updated successfully.`)
+  }
+
+  const handleResetPreset = async (presetId: string) => {
+    const result = await userApi.resetPreset(presetId)
+    setRolePresets(result.presets)
+    showNotice(`${result.preset.label} preset reset to default.`)
+  }
+
   return (
     <DashboardLayout activeNavigation="Users" searchPlaceholder="Search workspace">
       <>
@@ -276,7 +333,7 @@ export default function UserManagementPage() {
               </div>
             </header>
 
-            {isSuperAdmin && (
+            {canCustomizePresets && (
               <div
                 role="tablist"
                 aria-label="User administration views"
@@ -296,20 +353,42 @@ export default function UserManagementPage() {
                 <button
                   type="button"
                   role="tab"
-                  id="tab-audit-logs"
-                  aria-selected={activeView === "audit"}
-                  aria-controls="panel-audit-logs"
-                  onClick={() => setActiveView("audit")}
+                  id="tab-role-presets"
+                  aria-selected={activeView === "presets"}
+                  aria-controls="panel-role-presets"
+                  onClick={() => setActiveView("presets")}
                   className="workspace-tab"
                 >
-                  Audit Logs
+                  Role Presets
                 </button>
+                {isSuperAdmin && (
+                  <button
+                    type="button"
+                    role="tab"
+                    id="tab-audit-logs"
+                    aria-selected={activeView === "audit"}
+                    aria-controls="panel-audit-logs"
+                    onClick={() => setActiveView("audit")}
+                    className="workspace-tab"
+                  >
+                    Audit Logs
+                  </button>
+                )}
               </div>
             )}
 
             {activeView === "audit" && isSuperAdmin ? (
               <div role="tabpanel" id="panel-audit-logs" aria-labelledby="tab-audit-logs">
                 <AuditLogViewer />
+              </div>
+            ) : activeView === "presets" && canCustomizePresets ? (
+              <div role="tabpanel" id="panel-role-presets" aria-labelledby="tab-role-presets">
+                <RolePresetsEditor
+                  presets={rolePresets}
+                  loading={presetsLoading}
+                  onSavePreset={handleSavePreset}
+                  onResetPreset={handleResetPreset}
+                />
               </div>
             ) : (
               <div role="tabpanel" id="panel-user-accounts" aria-labelledby="tab-user-accounts">
@@ -407,7 +486,8 @@ export default function UserManagementPage() {
                   </div>
                 )}
 
-                <UserTable canViewAudit={isAdminRole(currentUser?.role) || isItAdmin}
+                <UserTable canViewAudit={canViewAuditAndRestore(currentUser) || isItAdmin}
+                  presets={rolePresets}
                   users={users}
                   pagination={pagination}
                   loading={loading}
@@ -442,6 +522,7 @@ export default function UserManagementPage() {
           open={panelOpen}
           isSuperAdmin={isSuperAdmin}
           isItAdmin={isItAdmin}
+          presets={rolePresets}
           currentUserId={currentUserId}
           availableEmployees={availableEmployees}
           onClose={() => setPanelOpen(false)}
@@ -452,8 +533,11 @@ export default function UserManagementPage() {
         <RightsModal
           user={rightsUser}
           canAssignAdmin={isSuperAdmin || isItAdmin}
+          canCustomizePresets={canCustomizePresets}
+          presets={rolePresets}
           onClose={() => setRightsUser(null)}
           onSave={handleSaveRights}
+          onUpdatePreset={handleUpdatePresetRights}
         />
 
         <DeleteUserModal

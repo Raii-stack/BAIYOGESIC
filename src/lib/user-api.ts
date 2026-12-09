@@ -1,11 +1,13 @@
 import type {
   AvailableEmployee,
+  DepartmentPermissionPreset,
   SystemUser,
   UserCreateInput,
   UserPagination,
   UserRole,
   UserUpdateInput,
 } from "../types/user"
+export type { UserCreateInput, UserUpdateInput, UserPagination } from "../types/user"
 import { apiFailure } from "./api-errors"
 
 type ApiResponse<T> = {
@@ -113,7 +115,26 @@ export const userApi = {
     }
   },
   options: (signal?: AbortSignal) =>
-    request<{ availableEmployees: AvailableEmployee[] }>("/options", "GET", undefined, signal),
+    request<{
+      availableEmployees: AvailableEmployee[]
+      rolePresets?: DepartmentPermissionPreset[]
+    }>("/options", "GET", undefined, signal),
+  presets: (signal?: AbortSignal) =>
+    request<{ presets: DepartmentPermissionPreset[] }>("/presets", "GET", undefined, signal),
+  updatePreset: (
+    presetId: string,
+    payload: { label?: string; description?: string; rights: string[] },
+  ) =>
+    request<{ preset: DepartmentPermissionPreset; presets: DepartmentPermissionPreset[] }>(
+      `/presets/${encodeURIComponent(presetId)}`,
+      "PUT",
+      payload,
+    ),
+  resetPreset: (presetId: string) =>
+    request<{ preset: DepartmentPermissionPreset; presets: DepartmentPermissionPreset[] }>(
+      `/presets/${encodeURIComponent(presetId)}/reset`,
+      "POST",
+    ),
   async create(input: UserCreateInput) {
     const data = await request<{ user: SystemUser }>("", "POST", input)
     return normalizeUserRow(data.user)

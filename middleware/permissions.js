@@ -13,25 +13,25 @@ const MODULE_ALIASES = {
 const PERMISSIONS = {
   it_admin: { Users: new Set(['view', 'edit', 'approve']) },
   superadmin: {
-    CRM: new Set(['view', 'edit', 'delete']),
-    Inventory: new Set(['view', 'edit', 'delete']),
-    HR: new Set(['view', 'edit', 'delete', 'salary', 'view_job_history', 'View Job History']),
+    CRM: new Set(['view', 'edit', 'delete', 'restore']),
+    Inventory: new Set(['view', 'edit', 'delete', 'restore']),
+    HR: new Set(['view', 'edit', 'delete', 'restore', 'salary', 'view_job_history', 'View Job History']),
     Sales: new Set(['view', 'edit', 'delete', 'restore']),
     Reports: new Set(['view', 'top-customers', 'product-master', 'top-products', 'active-employees', 'all-employees', 'job-history', 'top-sales']),
     Users: new Set(['view', 'edit', 'delete', 'approve'])
   },
   administrator: {
-    CRM: new Set(['view', 'edit', 'delete']),
-    Inventory: new Set(['view', 'edit', 'delete']),
-    HR: new Set(['view', 'edit', 'delete', 'salary', 'view_job_history', 'View Job History']),
+    CRM: new Set(['view', 'edit', 'delete', 'restore']),
+    Inventory: new Set(['view', 'edit', 'delete', 'restore']),
+    HR: new Set(['view', 'edit', 'delete', 'restore', 'salary', 'view_job_history', 'View Job History']),
     Sales: new Set(['view', 'edit', 'delete', 'restore']),
     Reports: new Set(['view', 'top-customers', 'product-master', 'top-products', 'active-employees', 'all-employees', 'job-history', 'top-sales']),
     Users: new Set(['view', 'edit', 'delete', 'approve'])
   },
   admin: {
-    CRM: new Set(['view', 'edit', 'delete']),
-    Inventory: new Set(['view', 'edit', 'delete']),
-    HR: new Set(['view', 'edit', 'delete', 'salary', 'view_job_history', 'View Job History']),
+    CRM: new Set(['view', 'edit', 'delete', 'restore']),
+    Inventory: new Set(['view', 'edit', 'delete', 'restore']),
+    HR: new Set(['view', 'edit', 'delete', 'restore', 'salary', 'view_job_history', 'View Job History']),
     Sales: new Set(['view', 'edit', 'delete', 'restore']),
     Reports: new Set(['view', 'top-customers', 'product-master', 'top-products', 'active-employees', 'all-employees', 'job-history', 'top-sales']),
     Users: new Set(['view', 'edit', 'approve'])
@@ -104,8 +104,7 @@ const EMPLOYEE_RIGHT_RULES = {
   Sales: {
     view: ['sales.access', 'sales.add', 'sales.edit', 'sales.delete', 'sales.details.view', 'sales.details.add', 'sales.details.edit', 'sales.details.delete'],
     edit: ['sales.add', 'sales.edit', 'sales.details.add', 'sales.details.edit'],
-    delete: ['sales.delete', 'sales.details.delete'],
-    restore: ['sales.restore', 'sales.delete']
+    delete: ['sales.delete', 'sales.details.delete']
   },
   Reports: {
     view: [
@@ -128,6 +127,23 @@ const EMPLOYEE_RIGHT_RULES = {
   }
 };
 
+function canViewAuditStamp(user) {
+  if (!user || user.role === 'it_admin') return false;
+  const userRights = Array.isArray(user.rights)
+    ? user.rights
+    : (Array.isArray(user.permissions) ? user.permissions : null);
+  if (isAdminOrSuperAdmin(user.role)) {
+    if (Array.isArray(userRights) && userRights.length > 0) {
+      return userRights.some((code) => String(code).toLowerCase().trim() === 'audit.restore');
+    }
+    return true;
+  }
+  if (Array.isArray(userRights)) {
+    return userRights.some((code) => String(code).toLowerCase().trim() === 'audit.restore');
+  }
+  return false;
+}
+
 function hasGranularRight(user, moduleName, action) {
   const userRights = Array.isArray(user?.rights)
     ? user.rights
@@ -135,11 +151,14 @@ function hasGranularRight(user, moduleName, action) {
   if (!user || !userRights) {
     return null;
   }
+  const rightSet = new Set(userRights.map((code) => String(code).toLowerCase().trim()));
+  if (action === 'restore' && ['CRM', 'Inventory', 'HR', 'Sales'].includes(moduleName)) {
+    return rightSet.has('audit.restore') && Boolean(hasGranularRight(user, moduleName, 'view'));
+  }
   const moduleRules = EMPLOYEE_RIGHT_RULES[moduleName];
   if (!moduleRules || !moduleRules[action]) {
     return false;
   }
-  const rightSet = new Set(userRights.map((code) => String(code).toLowerCase().trim()));
   return moduleRules[action].some((code) => rightSet.has(code.toLowerCase()));
 }
 
@@ -203,4 +222,4 @@ function isAdminOrSuperAdmin(role) {
   return isSuperAdminRole(role) || role === 'admin';
 }
 
-module.exports = { requirePermission, isSuperAdminRole, isAdminOrSuperAdmin };
+module.exports = { requirePermission, isSuperAdminRole, isAdminOrSuperAdmin, canViewAuditStamp };

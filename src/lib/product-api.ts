@@ -8,10 +8,10 @@ type ProductRow = {
   unitprice?: string | number | null
   effdate?: string | null
   is_deleted: boolean
-  stamp: string
+  stamp?: string
 }
 
-type PriceRow = { effdate: string; unitprice: string | number; stamp: string }
+type PriceRow = { effdate: string; unitprice: string | number; stamp?: string }
 
 export type ProductInput = { description: string; unit: UnitType; unitprice: number }
 export type ProductPagination = { page: number; limit: number; total: number; totalPages: number }
@@ -52,7 +52,7 @@ export function toProduct(row: ProductRow): Product {
     currentPrice: price !== null && Number.isFinite(price) ? price : null,
     priceEffectiveDate: row.effdate ?? null,
     status: row.is_deleted ? "Inactive" : "Active",
-    stamp: row.stamp,
+    stamp: row.stamp || "",
   }
 }
 
@@ -70,7 +70,7 @@ export const productApi = {
   async priceHistory(code: string, signal?: AbortSignal): Promise<PriceHistoryEntry[]> {
     const data = await request<{ prices?: PriceRow[]; priceHistory?: PriceRow[] }>(`/${encodeURIComponent(code)}/prices`, "GET", undefined, signal)
     const list = data.prices || data.priceHistory || []
-    return list.map((row) => ({ effectiveDate: row.effdate, price: Number(row.unitprice), stamp: row.stamp }))
+    return list.map((row) => ({ effectiveDate: row.effdate, price: Number(row.unitprice), stamp: row.stamp || "" }))
   },
   addPriceHistory: (code: string, input: { effdate: string; price: number }) =>
     request<{ price: object }>(`/${encodeURIComponent(code)}/price-history`, "POST", input),

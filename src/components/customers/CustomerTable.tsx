@@ -26,6 +26,7 @@ type CustomerTableRowProps = {
   showActions: boolean
   canEdit: boolean
   canDelete: boolean
+  canRestore: boolean
   onEdit: (customer: Customer) => void
   onArchive: (customer: Customer) => void
   onRestore?: (customer: Customer) => void
@@ -38,6 +39,7 @@ const CustomerTableRow = memo(function CustomerTableRow({
   showActions,
   canEdit,
   canDelete,
+  canRestore,
   onEdit,
   onArchive,
   onRestore,
@@ -110,7 +112,7 @@ const CustomerTableRow = memo(function CustomerTableRow({
                   </button>
                 )}
               </>
-            ) : canDelete && onRestore ? (
+            ) : canRestore && onRestore ? (
               <button
                 type="button"
                 onClick={() => onRestore(customer)}
@@ -150,6 +152,7 @@ export default function CustomerTable({
   restoringId,
   canEdit,
   canDelete,
+  canRestore = false,
   canAdd,
   canViewAudit = true,
   hasFilters,
@@ -172,13 +175,14 @@ export default function CustomerTable({
   restoringId?: string | null
   canEdit: boolean
   canDelete: boolean
+  canRestore?: boolean
   canAdd: boolean
   canViewAudit?: boolean
   hasFilters: boolean
   onClearFilters: () => void
   onAdd: () => void
 }) {
-  const showActions = canEdit || canDelete
+  const showActions = canEdit || canDelete || canRestore
   const start = pagination.total ? (pagination.page - 1) * pagination.limit + 1 : 0
   const end = pagination.total ? Math.min(start + customers.length - 1, pagination.total) : 0
   const headings = [
@@ -225,6 +229,7 @@ export default function CustomerTable({
                   showActions={showActions}
                   canEdit={canEdit}
                   canDelete={canDelete}
+                  canRestore={canRestore}
                   onEdit={onEdit}
                   onArchive={onArchive}
                   onRestore={onRestore}

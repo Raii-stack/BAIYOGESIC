@@ -64,15 +64,28 @@ test("enforces granular per-right permissions (products.add, products.edit, prod
   expect(await screen.findByRole("button", { name: "Manage prices" })).toBeInTheDocument()
   unmountEdit()
 
-  // 3. products.delete only: shows Archive/Restore and audit columns, hides Add product/Edit/Manage prices
+  // 3. products.delete only (without audit.restore): shows Archive only, hides Restore and audit columns
   vi.stubGlobal("fetch", makeFetch(["products.access", "products.delete"]))
-  render(<MemoryRouter><AuthProvider><InventoryPage /></AuthProvider></MemoryRouter>)
+  const { unmount: unmountDelete } = render(<MemoryRouter><AuthProvider><InventoryPage /></AuthProvider></MemoryRouter>)
   await screen.findByText("Product 1")
   expect(screen.queryByRole("button", { name: "Add product" })).not.toBeInTheDocument()
   expect(screen.queryByRole("button", { name: "Edit PX0001" })).not.toBeInTheDocument()
   expect(screen.getByRole("button", { name: "Archive PX0001" })).toBeInTheDocument()
+  expect(screen.queryByRole("button", { name: "Restore PX0002" })).not.toBeInTheDocument()
+  expect(screen.queryByRole("columnheader", { name: "Status" })).not.toBeInTheDocument()
+  expect(screen.queryByRole("columnheader", { name: "Last change" })).not.toBeInTheDocument()
+  unmountDelete()
+
+  // 4. products.access + audit.restore: shows Restore and audit columns, hides Add product/Edit/Archive
+  vi.stubGlobal("fetch", makeFetch(["products.access", "audit.restore"]))
+  render(<MemoryRouter><AuthProvider><InventoryPage /></AuthProvider></MemoryRouter>)
+  await screen.findByText("Product 1")
+  expect(screen.queryByRole("button", { name: "Add product" })).not.toBeInTheDocument()
+  expect(screen.queryByRole("button", { name: "Edit PX0001" })).not.toBeInTheDocument()
+  expect(screen.queryByRole("button", { name: "Archive PX0001" })).not.toBeInTheDocument()
   expect(screen.getByRole("button", { name: "Restore PX0002" })).toBeInTheDocument()
   expect(screen.getByRole("columnheader", { name: "Status" })).toBeInTheDocument()
+  expect(screen.getByRole("columnheader", { name: "Last change" })).toBeInTheDocument()
 })
 
 test("keeps product active on HTTP 409/403 archive failure and keeps product archived on restore failure", async () => {

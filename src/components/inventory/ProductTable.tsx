@@ -106,6 +106,7 @@ type ProductTableRowProps = {
   canViewAudit: boolean
   canEdit: boolean
   canDelete: boolean
+  canRestore: boolean
   restoringCode?: string | null
   headingsCount: number
   onToggleExpand: (code: string) => void
@@ -121,6 +122,7 @@ const ProductTableRow = memo(function ProductTableRow({
   canViewAudit,
   canEdit,
   canDelete,
+  canRestore,
   restoringCode,
   headingsCount,
   onToggleExpand,
@@ -210,7 +212,7 @@ const ProductTableRow = memo(function ProductTableRow({
                     </button>
                   )}
                 </>
-              ) : canDelete && onRestore ? (
+              ) : canRestore && onRestore ? (
                 <button
                   type="button"
                   onClick={() => onRestore(product)}
@@ -236,7 +238,7 @@ const ProductTableRow = memo(function ProductTableRow({
   )
 })
 
-export default function ProductTable({ products, pagination, loading, error, onPageChange, pageSize, onLimitChange, sortBy, sortOrder, onSortChange, onEdit, onArchive, onRestore, restoringCode, canEdit, canDelete, canAdd, canViewAudit = true, hasFilters, onClearFilters, onAdd, onViewPrices }: {
+export default function ProductTable({ products, pagination, loading, error, onPageChange, pageSize, onLimitChange, sortBy, sortOrder, onSortChange, onEdit, onArchive, onRestore, restoringCode, canEdit, canDelete, canRestore = false, canAdd, canViewAudit = true, hasFilters, onClearFilters, onAdd, onViewPrices }: {
   products: Product[]
   pagination: ProductPagination
   loading: boolean
@@ -253,6 +255,7 @@ export default function ProductTable({ products, pagination, loading, error, onP
   restoringCode?: string | null
   canEdit: boolean
   canDelete: boolean
+  canRestore?: boolean
   canAdd: boolean
   canViewAudit?: boolean
   hasFilters: boolean
@@ -301,6 +304,7 @@ export default function ProductTable({ products, pagination, loading, error, onP
                   canViewAudit={canViewAudit}
                   canEdit={canEdit}
                   canDelete={canDelete}
+                  canRestore={canRestore}
                   restoringCode={restoringCode}
                   headingsCount={headings.length}
                   onToggleExpand={(code) => setExpandedProduct((prev) => (prev === code ? null : code))}

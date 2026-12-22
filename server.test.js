@@ -6,6 +6,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-minimum-32-c
 
 let healthResult = { error: null };
 let healthProbeCalls = 0;
+let queriedTables = [];
 
 require.cache[require.resolve('./db')] = {
   id: require.resolve('./db'),
@@ -14,17 +15,20 @@ require.cache[require.resolve('./db')] = {
   exports: {
     requirePool: () => ({ query: vi.fn(), connect: vi.fn() }),
     supabase: {
-      from: () => ({
-        select: () => ({
-          limit: async () => {
-            healthProbeCalls += 1;
-            if (healthResult instanceof Error) {
-              throw healthResult;
+      from: (table) => {
+        queriedTables.push(table);
+        return {
+          select: () => ({
+            limit: async () => {
+              healthProbeCalls += 1;
+              if (healthResult instanceof Error) {
+                throw healthResult;
+              }
+              return healthResult;
             }
-            return healthResult;
-          }
-        })
-      })
+          })
+        };
+      }
     }
   }
 };
@@ -35,6 +39,8 @@ describe('server.js Express scaffold ([S1-DEV-01], [S3-DSO-03])', () => {
   beforeEach(() => {
     healthResult = { error: null };
     healthProbeCalls = 0;
+    queriedTables = [];
+    delete process.env.CRON_SECRET;
     app.resetHealthCache();
   });
 
@@ -232,5 +238,35 @@ describe('server.js Express scaffold ([S1-DEV-01], [S3-DSO-03])', () => {
       .get('/api/health')
       .set('Origin', 'https://untrusted-origin.example.com');
     expect(blockedRes.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  test('GET /api/keep-alive queries app_role and returns 200', async () => {
+    const res = await request(app).get('/api/keep-alive');
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data.status).toBe('ok');
+    expect(res.body.data.checkedAt).toEqual(expect.any(String));
+    expect(queriedTables).toEqual(['app_role']);
+  });
+
+  test('GET /api/keep-alive returns 503 when Supabase query fails', async () => {
+    healthResult = { error: { code: '08006', message: 'connection refused' } };
+    const res = await request(app).get('/api/keep-alive');
+    expect(res.status).toBe(503);
+    expect(res.body.success).toBe(false);
+  });
+
+  test('GET /api/keep-alive enforces CRON_SECRET when configured', async () => {
+    process.env.CRON_SECRET = 'test-cron-secret';
+
+    const unauthorizedRes = await request(app).get('/api/keep-alive');
+    expect(unauthorizedRes.status).toBe(401);
+    expect(queriedTables).toEqual([]);
+
+    const authorizedRes = await request(app)
+      .get('/api/keep-alive')
+      .set('Authorization', 'Bearer test-cron-secret');
+    expect(authorizedRes.status).toBe(200);
+    expect(queriedTables).toEqual(['app_role']);
   });
 });

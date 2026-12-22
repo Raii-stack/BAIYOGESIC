@@ -1,10 +1,11 @@
 require('dotenv').config();
 
+const crypto = require('crypto');
 const express = require('express');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const helmet = require('helmet');
-const { supabase, pool } = require('./db');
+const { supabase, authSupabase, pool } = require('./db');
 const { asyncHandler, errorHandler, logStructuredError } = require('./middleware/error-handler');
 const { auditContext } = require('./middleware/audit-context');
 const { apiLimiter } = require('./middleware/rate-limiter');
@@ -199,6 +200,44 @@ app.get(['/health', '/api/health'], asyncHandler(async (req, res) => {
       ...(latestPoolDiagnostics ? { pool: latestPoolDiagnostics } : {})
     },
     data: { status: 'ok' }
+  });
+}));
+
+function isAuthorizedCronRequest(req) {
+  const cronSecret = (process.env.CRON_SECRET || '').trim();
+  if (!cronSecret) {
+    return true;
+  }
+
+  const provided = Buffer.from(req.get('authorization') || '');
+  const expected = Buffer.from(`Bearer ${cronSecret}`);
+  return provided.length === expected.length && crypto.timingSafeEqual(provided, expected);
+}
+
+app.get('/api/keep-alive', asyncHandler(async (req, res) => {
+  if (!isAuthorizedCronRequest(req)) {
+    return res.status(401).json({
+      success: false,
+      error: { message: 'Unauthorized', statusCode: 401 }
+    });
+  }
+
+  // Query a real table so Postgres records activity and does not auto-pause the Supabase project.
+  const client = authSupabase || supabase;
+  const { error } = await client.from('app_role').select('role_code').limit(1);
+
+  if (error) {
+    const databaseError = new Error('Supabase keep-alive query failed');
+    databaseError.statusCode = 503;
+    throw databaseError;
+  }
+
+  res.json({
+    success: true,
+    data: {
+      status: 'ok',
+      checkedAt: new Date().toISOString()
+    }
   });
 }));
 

@@ -1,10 +1,13 @@
 import { expect, test, vi } from 'vitest';
-import { sanitize, requestLogger } from './logger.js';
+import { sanitize, requestLogger, redactUrlQuery, redactSensitiveString } from './logger.js';
 
 test('sanitize masks sensitive keys like password, token, and salary', () => {
   const payload = {
     username: 'admin',
     password: 'secretPassword123',
+    current_password: 'oldPassword123',
+    new_password: 'newPassword123',
+    emp_tin: '12-3456789',
     verificationCode: '123456',
     nested: {
       salary: 50000,
@@ -20,12 +23,21 @@ test('sanitize masks sensitive keys like password, token, and salary', () => {
   const clean = sanitize(payload);
   expect(clean.username).toBe('admin');
   expect(clean.password).toBe('[REDACTED]');
+  expect(clean.current_password).toBe('[REDACTED]');
+  expect(clean.new_password).toBe('[REDACTED]');
+  expect(clean.emp_tin).toBe('[REDACTED]');
   expect(clean.verificationCode).toBe('[REDACTED]');
   expect(clean.nested.salary).toBe('[REDACTED]');
   expect(clean.nested.token).toBe('[REDACTED]');
   expect(clean.nested.role).toBe('manager');
   expect(clean.list[0].currentPassword).toBe('[REDACTED]');
   expect(clean.list[1].status).toBe('active');
+});
+
+test('redactSensitiveString and redactUrlQuery mask embedded credentials and query params', () => {
+  expect(redactSensitiveString('Bearer mySecretToken123')).toBe('Bearer [REDACTED]');
+  expect(redactSensitiveString('postgres://user:pass@localhost:5432/db')).toBe('postgres://[REDACTED]@localhost:5432/db');
+  expect(redactUrlQuery('/api/auth/reset?access_token=abc&empno=00001')).toBe('/api/auth/reset?access_token=%5BREDACTED%5D&empno=00001');
 });
 
 test('requestLogger formats log output when not in test environment', () => {

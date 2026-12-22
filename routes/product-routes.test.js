@@ -181,4 +181,32 @@ describe('routes/product-routes ([S2-DEV-07a])', () => {
     expect(deleteConflict.status).toBe(409);
     expect(deleteConflict.body.error.message).toMatch(/active sales records/i);
   });
+
+  test('requires audit.restore + Inventory view on restore routes (delete right alone returns 403)', async () => {
+    const app = makeApp();
+    const empCookie = authCookie(employeeId, 'employee');
+
+    pool.query
+      .mockResolvedValueOnce({
+        rows: [{ user_id: employeeId, empno: '00002', email: 'emp@hope.inc', role: 'employee', status: 'active', is_blocked: false, must_change_password: false, rights: ['products.access', 'products.delete'] }],
+      })
+      .mockResolvedValueOnce({
+        rows: [{ user_id: employeeId, empno: '00002', email: 'emp@hope.inc', role: 'employee', status: 'active', is_blocked: false, must_change_password: false, rights: ['products.access', 'audit.restore'] }],
+      });
+
+    const denied = await request(app).post('/api/products/P1001/restore').set('Cookie', empCookie);
+    expect(denied.status).toBe(403);
+
+    client.query.mockImplementation(async (sql) => {
+      if (typeof sql === 'string' && sql.includes('FOR UPDATE')) return { rows: [{ prodcode: 'P1001' }] };
+      if (typeof sql === 'string' && sql.includes('UPDATE public.product SET is_deleted = false')) {
+        return { rows: [{ prodcode: 'P1001', description: 'Pain Balm', unit: 'pc', is_deleted: false, stamp: 'RES emp@hope.inc' }] };
+      }
+      return { rows: [] };
+    });
+
+    const allowed = await request(app).post('/api/products/P1001/restore').set('Cookie', empCookie);
+    expect(allowed.status).toBe(200);
+    expect(allowed.body.data.product.is_deleted).toBe(false);
+  });
 });

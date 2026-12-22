@@ -16,6 +16,6 @@ router.get('/', requirePermission('CRM', 'view'), listCustomers);
 router.post('/', requirePermission('CRM', 'edit'), createCustomer);
 router.put('/:custno', requirePermission('CRM', 'edit'), updateCustomer);
 router.delete('/:custno', requirePermission('CRM', 'delete'), deleteCustomer);
-router.post('/:custno/restore', requirePermission('CRM', 'delete'), restoreCustomer);
+router.post('/:custno/restore', requirePermission('CRM', 'restore'), restoreCustomer);
 
 module.exports = router;

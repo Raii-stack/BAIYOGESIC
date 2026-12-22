@@ -3,7 +3,7 @@ import { TableSkeletonRows } from "../common/TableSkeleton"
 import { DashboardIcon } from "../dashboard/DashboardComponents"
 import type { UserPagination } from "../../lib/user-api"
 import { getUserPermissionLabel, userRoleLabels } from "../../lib/users"
-import type { SystemUser } from "../../types/user"
+import type { DepartmentPermissionPreset, SystemUser } from "../../types/user"
 
 const headings = ["Surname", "Name", "Email", "Role", "Access", "Actions"]
 
@@ -21,6 +21,7 @@ export default function UserTable({
   isSuperAdmin,
   isItAdmin = false,
   canViewAudit = false,
+  presets,
   approvalOnly = false,
   currentUserId,
   togglingId,
@@ -43,6 +44,7 @@ export default function UserTable({
   isSuperAdmin: boolean
   isItAdmin?: boolean
   canViewAudit?: boolean
+  presets?: DepartmentPermissionPreset[]
   approvalOnly?: boolean
   currentUserId: string
   togglingId: string | null
@@ -252,7 +254,7 @@ export default function UserTable({
                             <div><dt className="text-xs text-neutral-500">Employee no.</dt><dd className="mt-1">{user.empno || "—"}</dd></div>
                             <div><dt className="text-xs text-neutral-500">Job title</dt><dd className="mt-1">{user.jobTitle || "—"}</dd></div>
                             <div><dt className="text-xs text-neutral-500">Department</dt><dd className="mt-1">{user.departmentName || "—"}</dd></div>
-                            <div><dt className="text-xs text-neutral-500">Permissions</dt><dd className="mt-1">{getUserPermissionLabel(user)}</dd></div>
+                            <div><dt className="text-xs text-neutral-500">Permissions</dt><dd className="mt-1">{getUserPermissionLabel(user, presets)}</dd></div>
                             <div><dt className="text-xs text-neutral-500">Last active</dt><dd className="mt-1">
                               {user.lastActiveAt && !Number.isNaN(Date.parse(user.lastActiveAt))
                                 ? <time dateTime={user.lastActiveAt}>{new Date(user.lastActiveAt).toLocaleString()}</time>

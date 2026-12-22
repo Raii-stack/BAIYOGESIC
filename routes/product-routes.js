@@ -26,6 +26,6 @@ router.post('/:prodcode/prices', requirePermission('Inventory', 'edit'), addPric
 router.post('/', requirePermission('Inventory', 'edit'), createProduct);
 router.put('/:prodcode', requirePermission('Inventory', 'edit'), updateProduct);
 router.delete('/:prodcode', requirePermission('Inventory', 'delete'), archiveProduct);
-router.post('/:prodcode/restore', requirePermission('Inventory', 'delete'), restoreProduct);
+router.post('/:prodcode/restore', requirePermission('Inventory', 'restore'), restoreProduct);
 
 module.exports = router;

@@ -90,4 +90,33 @@ describe('routes/sales-routes ([S4-DBA-04 & S4-DBA-05])', () => {
       .set('Cookie', authCookie(adminId, 'admin'));
     expect(missing.status).toBe(404);
   });
+
+  test('requires audit.restore + Sales view on restore routes (sales.delete alone returns 403)', async () => {
+    const app = makeApp();
+    const empCookie = authCookie(employeeId, 'employee');
+
+    pool.query
+      .mockResolvedValueOnce({
+        rows: [{ user_id: employeeId, empno: '00002', email: 'emp@hope.inc', role: 'employee', status: 'active', is_blocked: false, must_change_password: false, rights: ['sales.access', 'sales.delete'] }],
+      })
+      .mockResolvedValueOnce({
+        rows: [{ user_id: employeeId, empno: '00002', email: 'emp@hope.inc', role: 'employee', status: 'active', is_blocked: false, must_change_password: false, rights: ['sales.access', 'audit.restore'] }],
+      });
+
+    expect((await request(app).patch('/api/sales/TR1001/restore').set('Cookie', empCookie)).status).toBe(403);
+
+    client.query.mockImplementation(async (sql) => {
+      if (typeof sql === 'string' && sql.includes('SELECT transno, is_deleted FROM public.sales WHERE transno')) {
+        return { rows: [{ transno: 'TR1001', is_deleted: true }] };
+      }
+      if (typeof sql === 'string' && sql.includes('FROM public.sales s')) {
+        return { rows: [{ transno: 'TR1001', salesdate: '2026-02-15', custno: 'C1001', empno: '00005', is_deleted: false, stamp: 'RES emp@hope.inc' }] };
+      }
+      return { rows: [] };
+    });
+
+    const allowed = await request(app).patch('/api/sales/TR1001/restore').set('Cookie', empCookie);
+    expect(allowed.status).toBe(200);
+    expect(allowed.body.data.sale.stamp).toBe('RES emp@hope.inc');
+  });
 });

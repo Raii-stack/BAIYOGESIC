@@ -12,11 +12,12 @@ const PAGE_SIZE = 10
 const emptyPagination: EmployeePagination = { page: 1, limit: PAGE_SIZE, total: 0, totalPages: 0 }
 const pages = (current: number, total: number) => { const count = Math.min(total, 5); const start = Math.max(1, Math.min(current - 2, total - count + 1)); return Array.from({ length: count }, (_, i) => start + i) }
 
-export default function LookupSection({ kind, canAdd = canEdit, canEdit, canDelete, canViewAudit = true, onChanged, onNotice }: {
+export default function LookupSection({ kind, canAdd = canEdit, canEdit, canDelete, canRestore = false, canViewAudit = true, onChanged, onNotice }: {
   kind: "jobs" | "departments"
   canAdd?: boolean
   canEdit: boolean
   canDelete: boolean
+  canRestore?: boolean
   canViewAudit?: boolean
   onChanged: () => void
   onNotice: (message: string) => void
@@ -28,6 +29,7 @@ export default function LookupSection({ kind, canAdd = canEdit, canEdit, canDele
   const debouncedQuery = useDebouncedValue(query.trim())
   const searchPending = query.trim() !== debouncedQuery
   const [status, setStatus] = useState<"all" | "active" | "archived">("all")
+  const effectiveStatus = !canViewAudit && status === "archived" ? "all" : status
   const [page, setPage] = usePageQuery()
   const [items, setItems] = useState<Item[]>([])
   const [pagination, setPagination] = useState<EmployeePagination>(emptyPagination)
@@ -58,9 +60,9 @@ export default function LookupSection({ kind, canAdd = canEdit, canEdit, canDele
     setLoading(true)
     setError("")
     const load = isJobs
-      ? employeeApi.jobs.list({ page, limit: PAGE_SIZE, search: debouncedQuery, status }, controller.signal)
+      ? employeeApi.jobs.list({ page, limit: PAGE_SIZE, search: debouncedQuery, status: effectiveStatus }, controller.signal)
           .then((result) => ({ items: result.jobs.map((job) => ({ code: job.code, label: job.description, archived: job.archived, stamp: job.stamp })), pagination: result.pagination }))
-      : employeeApi.departments.list({ page, limit: PAGE_SIZE, search: debouncedQuery, status }, controller.signal)
+      : employeeApi.departments.list({ page, limit: PAGE_SIZE, search: debouncedQuery, status: effectiveStatus }, controller.signal)
           .then((result) => ({ items: result.departments.map((dept) => ({ code: dept.code, label: dept.name, archived: dept.archived, stamp: dept.stamp })), pagination: result.pagination }))
     load
       .then((result) => {
@@ -78,7 +80,7 @@ export default function LookupSection({ kind, canAdd = canEdit, canEdit, canDele
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [isJobs, kind, page, debouncedQuery, searchPending, status, refresh])
+  }, [isJobs, kind, page, debouncedQuery, searchPending, effectiveStatus, refresh])
 
   const openModal = (item: Item | null) => {
     setSelected(item)
@@ -146,7 +148,7 @@ export default function LookupSection({ kind, canAdd = canEdit, canEdit, canDele
     }
   }
 
-  const showActions = canEdit || canDelete
+  const showActions = canEdit || canDelete || canRestore
   const start = pagination.total ? (pagination.page - 1) * pagination.limit + 1 : 0
   const end = pagination.total ? Math.min(start + items.length - 1, pagination.total) : 0
   const headings = [
@@ -179,7 +181,7 @@ export default function LookupSection({ kind, canAdd = canEdit, canEdit, canDele
                 {!item.archived ? <>
                   {canEdit && <button type="button" onClick={() => openModal(item)} aria-label={`Edit ${item.label}`} title={`Edit ${singular.toLowerCase()}`} className="workspace-icon-action workspace-icon-action--primary"><DashboardIcon name="edit" className="h-4 w-4" /></button>}
                   {canDelete && <button type="button" onClick={() => { setArchiveError(""); setToArchive(item) }} aria-label={`Archive ${item.label}`} title={`Archive ${singular.toLowerCase()}`} className="workspace-icon-action workspace-icon-action--danger"><DashboardIcon name="archive" className="h-4 w-4" /></button>}
-                </> : canDelete ? <button type="button" onClick={() => restore(item)} disabled={restoringCode === item.code} aria-label={`Restore ${item.label}`} title={`Restore ${singular.toLowerCase()}`} className="workspace-icon-action workspace-icon-action--success"><DashboardIcon name="restore" className="h-4 w-4" /></button> : <span className="px-2 text-slate-400">—</span>}
+                </> : canRestore ? <button type="button" onClick={() => restore(item)} disabled={restoringCode === item.code} aria-label={`Restore ${item.label}`} title={`Restore ${singular.toLowerCase()}`} className="workspace-icon-action workspace-icon-action--success"><DashboardIcon name="restore" className="h-4 w-4" /></button> : <span className="px-2 text-slate-400">—</span>}
               </div></td>}
             </tr>
           ))}

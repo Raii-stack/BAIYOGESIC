@@ -3,6 +3,7 @@ const { requirePool } = require('../db');
 const { invalidateUserCache } = require('../middleware/auth');
 const { asyncHandler } = require('../middleware/error-handler');
 const { peopleScope, assertPerson, assertDepartment, assertAccount, canAssignRole } = require('../lib/people-access');
+const { getDefaultRolePreset, mergeRolePresets, normalizeRightCodes } = require('../lib/role-presets');
 const { isAdminOrSuperAdmin, isSuperAdminRole } = require('../middleware/permissions');
 const { rejectionEmailMailer, approvalEmailMailer } = require('../lib/password-reset-email');
 
@@ -182,6 +183,18 @@ const listUsers = asyncHandler(async (req, res) => {
   });
 });
 
+async function fetchRolePresets(queryable) {
+  try {
+    const result = await queryable.query(
+      `SELECT preset_id, department, level, label, description, rights
+       FROM public.app_role_preset`
+    );
+    return mergeRolePresets(result?.rows || []);
+  } catch {
+    return mergeRolePresets([]);
+  }
+}
+
 const listUserOptions = asyncHandler(async (req, res) => {
   const pool = requirePool();
   const [employeesResult, rightsResult] = await pool.query(
@@ -214,14 +227,200 @@ const listUserOptions = asyncHandler(async (req, res) => {
      FROM public.app_right
      ORDER BY sort_order, right_code;`
   );
+  const rolePresets = await fetchRolePresets(pool);
 
   res.json({
     success: true,
     data: {
       availableEmployees: employeesResult.rows,
-      rightsCatalog: rightsResult.rows
+      rightsCatalog: rightsResult.rows,
+      rolePresets
     }
   });
+});
+
+const listRolePresets = asyncHandler(async (_req, res) => {
+  const presets = await fetchRolePresets(requirePool());
+  res.json({ success: true, data: { presets } });
+});
+
+function assertPresetEditor(user) {
+  if (!isSuperAdminRole(user?.role) && user?.role !== 'it_admin') {
+    throw requestError('Only Superadmin or IT Admin can customize role presets', 403);
+  }
+}
+
+const updateRolePreset = asyncHandler(async (req, res) => {
+  assertPresetEditor(req.user);
+
+  const presetId = String(req.params.presetId || '').trim();
+  const defaultPreset = getDefaultRolePreset(presetId);
+  if (!defaultPreset) {
+    throw requestError('Role preset not found', 404);
+  }
+
+  if (!req.body || !Array.isArray(req.body.rights)) {
+    throw requestError('rights (array of right codes) is required', 400);
+  }
+
+  const requestedRights = normalizeRightCodes(req.body.rights);
+  const hasLabel = req.body.label !== undefined;
+  const trimmedLabel = hasLabel ? String(req.body.label || '').trim() : '';
+  if (hasLabel && (!trimmedLabel || trimmedLabel.length > 80)) {
+    throw requestError('Preset label must be between 1 and 80 characters', 400);
+  }
+
+  const hasDescription = req.body.description !== undefined;
+  const trimmedDescription = hasDescription ? String(req.body.description ?? '').trim() : '';
+  if (hasDescription && trimmedDescription.length > 300) {
+    throw requestError('Preset description must be 300 characters or fewer', 400);
+  }
+
+  const actor = auditActor(req);
+
+  const result = await withAudit(actor, async (client) => {
+    if (requestedRights.length > 0) {
+      const validResult = await client.query(
+        `SELECT right_code FROM public.app_right WHERE right_code = ANY($1::text[])`,
+        [requestedRights]
+      );
+      if (validResult.rows.length !== requestedRights.length) {
+        throw requestError('One or more right codes are invalid', 400);
+      }
+    }
+
+    const existingResult = await client.query(
+      `SELECT preset_id, department, level, label, description, rights
+       FROM public.app_role_preset
+       WHERE preset_id = $1
+       FOR UPDATE`,
+      [presetId]
+    );
+    const existingRow = existingResult.rows[0];
+    const nextLabel = hasLabel ? trimmedLabel : (existingRow?.label || defaultPreset.label);
+    const nextDescription = hasDescription
+      ? trimmedDescription
+      : (existingRow?.description ?? defaultPreset.description);
+
+    await client.query(
+      `INSERT INTO public.app_role_preset
+         (preset_id, department, level, label, description, rights, updated_by, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6::text[], $7, now())
+       ON CONFLICT (preset_id) DO UPDATE
+         SET label = EXCLUDED.label,
+             description = EXCLUDED.description,
+             rights = EXCLUDED.rights,
+             updated_by = EXCLUDED.updated_by,
+             updated_at = now()`,
+      [
+        presetId,
+        defaultPreset.department,
+        defaultPreset.level,
+        nextLabel,
+        nextDescription,
+        requestedRights,
+        actor
+      ]
+    );
+
+    await client.query(
+      `INSERT INTO public.audit_log
+         (table_name, action, record_key, old_values, new_values, action_by)
+       VALUES
+         ('app_role_preset', 'EDIT', $1, $2::jsonb, $3::jsonb, $4)`,
+      [
+        presetId,
+        JSON.stringify({
+          label: existingRow?.label || defaultPreset.label,
+          description: existingRow?.description ?? defaultPreset.description,
+          rights: existingRow?.rights || defaultPreset.rights
+        }),
+        JSON.stringify({
+          label: nextLabel,
+          description: nextDescription,
+          rights: requestedRights
+        }),
+        actor
+      ]
+    );
+
+    const presets = await fetchRolePresets(client);
+    const preset = presets.find((item) => item.id === presetId);
+    return { preset, presets };
+  });
+
+  res.json({ success: true, data: result });
+});
+
+const resetRolePreset = asyncHandler(async (req, res) => {
+  assertPresetEditor(req.user);
+
+  const presetId = String(req.params.presetId || '').trim();
+  const defaultPreset = getDefaultRolePreset(presetId);
+  if (!defaultPreset) {
+    throw requestError('Role preset not found', 404);
+  }
+
+  const actor = auditActor(req);
+
+  const result = await withAudit(actor, async (client) => {
+    const existingResult = await client.query(
+      `SELECT preset_id, label, description, rights
+       FROM public.app_role_preset
+       WHERE preset_id = $1
+       FOR UPDATE`,
+      [presetId]
+    );
+    const existingRow = existingResult.rows[0];
+
+    await client.query(
+      `INSERT INTO public.app_role_preset
+         (preset_id, department, level, label, description, rights, updated_by, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6::text[], $7, now())
+       ON CONFLICT (preset_id) DO UPDATE
+         SET label = EXCLUDED.label,
+             description = EXCLUDED.description,
+             rights = EXCLUDED.rights,
+             updated_by = EXCLUDED.updated_by,
+             updated_at = now()`,
+      [
+        presetId,
+        defaultPreset.department,
+        defaultPreset.level,
+        defaultPreset.label,
+        defaultPreset.description,
+        defaultPreset.rights,
+        actor
+      ]
+    );
+
+    await client.query(
+      `INSERT INTO public.audit_log
+         (table_name, action, record_key, old_values, new_values, action_by)
+       VALUES
+         ('app_role_preset', 'EDIT', $1, $2::jsonb, $3::jsonb, $4)`,
+      [
+        presetId,
+        JSON.stringify({
+          label: existingRow?.label || defaultPreset.label,
+          description: existingRow?.description ?? defaultPreset.description,
+          rights: existingRow?.rights || defaultPreset.rights
+        }),
+        JSON.stringify({
+          label: defaultPreset.label,
+          description: defaultPreset.description,
+          rights: defaultPreset.rights
+        }),
+        actor
+      ]
+    );
+
+    const presets = await fetchRolePresets(client);
+    const preset = presets.find((item) => item.id === presetId);
+    return { preset, presets };
+  });
+
+  res.json({ success: true, data: result });
 });
 
 const createUser = asyncHandler(async (req, res) => {
@@ -858,6 +1057,9 @@ const updateUserRights = asyncHandler(async (req, res) => {
 module.exports = {
   listUsers,
   listUserOptions,
+  listRolePresets,
+  updateRolePreset,
+  resetRolePreset,
   createUser,
   updateUser,
   approveUser,

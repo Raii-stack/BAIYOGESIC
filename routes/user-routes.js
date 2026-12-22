@@ -4,6 +4,9 @@ const { requirePermission } = require('../middleware/permissions');
 const {
   listUsers,
   listUserOptions,
+  listRolePresets,
+  updateRolePreset,
+  resetRolePreset,
   createUser,
   updateUser,
   approveUser,
@@ -19,6 +22,9 @@ const router = express.Router();
 router.use(authenticate, requireActiveUser);
 router.get('/', requirePermission('Users', 'view'), listUsers);
 router.get('/options', requirePermission('Users', 'edit'), listUserOptions);
+router.get('/presets', requirePermission('Users', 'view'), listRolePresets);
+router.put('/presets/:presetId', requirePermission('Users', 'edit'), updateRolePreset);
+router.post('/presets/:presetId/reset', requirePermission('Users', 'edit'), resetRolePreset);
 router.post('/', requirePermission('Users', 'edit'), createUser);
 router.put('/:userId', requirePermission('Users', 'edit'), updateUser);
 router.post('/:userId/approve', requirePermission('Users', 'approve'), approveUser);

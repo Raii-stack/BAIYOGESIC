@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest"
-import { canAccessModule, canViewSalary, getHrPermissions, hasActionRight, setActiveRbacUser } from "./rbac"
+import { canAccessModule, canViewAuditAndRestore, canViewSalary, getCustomerPermissions, getHrPermissions, getProductPermissions, getSalesPermissions, hasActionRight, setActiveRbacUser } from "./rbac"
 import type { AuthUser } from "./auth"
 
 const superadmin: AuthUser = {
@@ -96,5 +96,31 @@ describe("RBAC hasActionRight & canViewSalary", () => {
 
     setActiveRbacUser(standardEmployee)
     expect(hasActionRight("Human Resources", "View Salary")).toBe(false)
+  })
+})
+
+describe("RBAC audit.restore & module restore helpers", () => {
+  test("delete rights alone never grant canViewAudit or canRestore; audit.restore + module view grants restore", () => {
+    const deleteOnly = { ...standardEmployee, rights: ["customers.delete", "products.delete", "hr.employee.delete", "sales.delete"] }
+    expect(canViewAuditAndRestore(deleteOnly)).toBe(false)
+    expect(getCustomerPermissions(deleteOnly)).toMatchObject({ canDelete: true, canViewAudit: false, canRestore: false })
+    expect(getProductPermissions(deleteOnly)).toMatchObject({ canDelete: true, canViewAudit: false, canRestore: false })
+    expect(getHrPermissions(deleteOnly)).toMatchObject({ canDeleteEmployee: true, canViewAudit: false, canRestore: false })
+    expect(getSalesPermissions(deleteOnly)).toMatchObject({ canDeleteSale: true, canViewAudit: false, canRestoreSale: false })
+
+    const crmRestorer = { ...standardEmployee, rights: ["customers.access", "audit.restore"] }
+    expect(canViewAuditAndRestore(crmRestorer)).toBe(true)
+    expect(getCustomerPermissions(crmRestorer)).toMatchObject({ canViewAudit: true, canRestore: true, canDelete: false })
+    expect(getProductPermissions(crmRestorer)).toMatchObject({ canViewAudit: true, canRestore: false })
+    expect(getHrPermissions(crmRestorer)).toMatchObject({ canViewAudit: true, canRestore: false })
+    expect(getSalesPermissions(crmRestorer)).toMatchObject({ canViewAudit: true, canRestoreSale: false })
+
+    const adminNoAudit = { ...admin, rights: ["customers.access", "customers.delete"] }
+    expect(canViewAuditAndRestore(adminNoAudit)).toBe(false)
+    expect(getCustomerPermissions(adminNoAudit)).toMatchObject({ canViewAudit: false, canRestore: false })
+
+    const itAdminUser: AuthUser = { ...admin, role: "it_admin", rights: ["audit.restore"] }
+    expect(canViewAuditAndRestore(itAdminUser)).toBe(false)
+    expect(getCustomerPermissions(itAdminUser)).toMatchObject({ canViewAudit: false, canRestore: false })
   })
 })

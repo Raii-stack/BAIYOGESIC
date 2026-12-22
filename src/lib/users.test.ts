@@ -21,3 +21,21 @@ test("distinguishes role-based full access from an employee without permissions"
   expect(getUserPermissionLabel({ role: "superadmin", rights: [] })).toBe("All Departments — Full Access")
   expect(getUserPermissionLabel({ role: "employee", rights: [] })).toBe("No permissions assigned")
 })
+
+test("includes audit.restore in Manager presets only and supports custom preset lists", () => {
+  for (const preset of departmentPermissionPresets) {
+    if (preset.level === "Manager") {
+      expect(preset.rights).toContain("audit.restore")
+    } else {
+      expect(preset.rights).not.toContain("audit.restore")
+    }
+  }
+
+  const customizedPresets = departmentPermissionPresets.map((preset) =>
+    preset.id === "sales-employee"
+      ? { ...preset, label: "Sales Staff Plus Audit", rights: [...preset.rights, "audit.restore"], isCustomized: true }
+      : preset,
+  )
+  const customSales = customizedPresets.find((p) => p.id === "sales-employee")!
+  expect(getUserPermissionLabel({ role: "employee", rights: customSales.rights }, customizedPresets)).toBe("Sales Staff Plus Audit")
+})

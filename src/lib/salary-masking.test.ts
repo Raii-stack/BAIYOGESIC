@@ -77,9 +77,14 @@ describe("lib/rbac salary redaction and IT admin isolation ([S3-UIX-03])", () =>
   })
 
   test("derives audit and restore visibility across Customer, Product, and Sales helpers", () => {
-    const salesClerk: AuthUser = { ...baseUser, rights: ["sales.access", "sales.restore", "products.price.add"] }
-    expect(getCustomerPermissions(salesClerk)).toEqual({ canAdd: false, canEdit: false, canDelete: false, canViewAudit: false })
-    expect(getProductPermissions(salesClerk)).toMatchObject({ canEdit: true, canDelete: false, canViewAudit: false })
-    expect(getSalesPermissions(salesClerk)).toMatchObject({ canRestoreSale: true, canViewAudit: false })
+    const salesClerk: AuthUser = { ...baseUser, rights: ["sales.access", "sales.restore", "sales.delete", "products.price.add"] }
+    expect(getCustomerPermissions(salesClerk)).toEqual({ canAdd: false, canEdit: false, canDelete: false, canRestore: false, canViewAudit: false })
+    expect(getProductPermissions(salesClerk)).toMatchObject({ canEdit: true, canDelete: false, canRestore: false, canViewAudit: false })
+    expect(getSalesPermissions(salesClerk)).toMatchObject({ canDeleteSale: true, canRestoreSale: false, canViewAudit: false })
+
+    const salesRestorer: AuthUser = { ...baseUser, rights: ["sales.access", "audit.restore"] }
+    expect(getSalesPermissions(salesRestorer)).toMatchObject({ canRestoreSale: true, canViewAudit: true })
+    expect(getCustomerPermissions(salesRestorer)).toMatchObject({ canRestore: false, canViewAudit: true })
+    expect(getProductPermissions(salesRestorer)).toMatchObject({ canRestore: false, canViewAudit: true })
   })
 })

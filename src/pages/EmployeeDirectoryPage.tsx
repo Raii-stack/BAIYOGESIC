@@ -40,6 +40,7 @@ export default function EmployeeDirectoryPage() {
     canEditDepartment,
     canDeleteDepartment,
     canViewAudit,
+    canRestore,
   } = getHrPermissions(user)
   const canOpenEmployeePanel = canAddEmployee || canEditEmployee
   const activeTab: HrTab = searchParams.get("view") === "jobs" ? "jobs" : searchParams.get("view") === "departments" ? "departments" : "employees"
@@ -50,6 +51,7 @@ export default function EmployeeDirectoryPage() {
   const [department, setDepartment] = useState("")
   const [job, setJob] = useState("")
   const [status, setStatus] = useState("all")
+  const effectiveStatus = !canViewAudit && status === "archived" ? "all" : status
   const [page, setPage] = usePageQuery()
   const [employees, setEmployees] = useState<Employee[]>([])
   const [pagination, setPagination] = useState<EmployeePagination>(emptyPagination)
@@ -86,7 +88,7 @@ export default function EmployeeDirectoryPage() {
     const controller = new AbortController()
     setLoading(true)
     setError("")
-    employeeApi.list({ page, limit: PAGE_SIZE, search: debouncedQuery, department, job, status }, controller.signal)
+    employeeApi.list({ page, limit: PAGE_SIZE, search: debouncedQuery, department, job, status: effectiveStatus }, controller.signal)
       .then((result) => {
         if (controller.signal.aborted) return
         if (page > Math.max(1, result.pagination.totalPages)) { setPage(Math.max(1, result.pagination.totalPages)); return }
@@ -238,7 +240,7 @@ export default function EmployeeDirectoryPage() {
 
               {error && <div role="alert" className="mb-4 flex items-center justify-between gap-3 border-l-2 border-red-600 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800"><span>{error}</span><button type="button" onClick={() => setRefresh((current) => current + 1)} className="underline underline-offset-4">Try again</button></div>}
               {optionsError && !error && <div role="alert" className="mb-4 flex items-center justify-between gap-3 border-l-2 border-amber-500 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900"><span>Department and job options are unavailable. Please retry before saving an employee.</span><button type="button" onClick={() => setRefresh((current) => current + 1)} className="underline underline-offset-4">Try again</button></div>}
-              <EmployeeTable key={`${page}-${department}-${job}-${status}-${refresh}`} employees={employees} pagination={pagination} loading={loading} error={Boolean(error)} onPageChange={setPage} onEdit={(employee) => { setSelected(employee); setPanelOpen(true) }} onArchive={(employee) => { setArchiveError(""); setEmployeeToArchive(employee) }} onRestore={restoreEmployee} restoringId={restoringId} canEdit={canEditEmployee} canDelete={canDeleteEmployee} canViewHistory={canViewHistory} canViewAudit={canViewAudit} canViewSalary={canViewSalary} />
+              <EmployeeTable key={`${page}-${department}-${job}-${effectiveStatus}-${refresh}`} employees={employees} pagination={pagination} loading={loading} error={Boolean(error)} onPageChange={setPage} onEdit={(employee) => { setSelected(employee); setPanelOpen(true) }} onArchive={(employee) => { setArchiveError(""); setEmployeeToArchive(employee) }} onRestore={restoreEmployee} restoringId={restoringId} canEdit={canEditEmployee} canDelete={canDeleteEmployee} canRestore={canRestore} canViewHistory={canViewHistory} canViewAudit={canViewAudit} canViewSalary={canViewSalary} />
             </div>
           ) : (
             <div role="tabpanel" id={`hr-panel-${activeTab}`} aria-labelledby={`hr-tab-${activeTab}`}>
@@ -248,6 +250,7 @@ export default function EmployeeDirectoryPage() {
                 canAdd={activeTab === "jobs" ? canAddJob : canAddDepartment}
                 canEdit={activeTab === "jobs" ? canEditJob : canEditDepartment}
                 canDelete={activeTab === "jobs" ? canDeleteJob : canDeleteDepartment}
+                canRestore={canRestore}
                 canViewAudit={canViewAudit}
                 onChanged={() => setRefresh((current) => current + 1)}
                 onNotice={showNotice}

@@ -19,12 +19,13 @@ const emptyPagination = (limit: number): CustomerPagination => ({ page: 1, limit
 export default function CustomerManagementPage() {
   const { user } = useAuth()
   const { searchParams, page, limit, sortBy, sortOrder, setPage, setLimit, toggleSort } = useDirectoryTableQuery(CUSTOMER_SORTS, "customer")
-  const { canAdd, canEdit, canDelete, canViewAudit } = getCustomerPermissions(user)
+  const { canAdd, canEdit, canDelete, canViewAudit, canRestore } = getCustomerPermissions(user)
   const [query, setQuery] = useState(() => searchParams.get("search") || "")
   const debouncedQuery = useDebouncedValue(query.trim())
   const searchPending = query.trim() !== debouncedQuery
   const [paymentTerm, setPaymentTerm] = useState<PaymentTerm | "">("")
   const [status, setStatus] = useState<"all" | "active" | "archived">("all")
+  const effectiveStatus = !canViewAudit && status === "archived" ? "all" : status
   const [customers, setCustomers] = useState<Customer[]>([])
   const [pagination, setPagination] = useState<CustomerPagination>(() => emptyPagination(limit))
   const [loading, setLoading] = useState(true)
@@ -59,7 +60,7 @@ export default function CustomerManagementPage() {
           limit,
           search: debouncedQuery,
           payterm: paymentTerm,
-          status,
+          status: effectiveStatus,
           sortBy,
           sortOrder,
         }, controller.signal)
@@ -84,7 +85,7 @@ export default function CustomerManagementPage() {
     return () => {
       controller.abort()
     }
-  }, [page, limit, sortBy, sortOrder, paymentTerm, status, debouncedQuery, searchPending, refresh, setPage])
+  }, [page, limit, sortBy, sortOrder, paymentTerm, effectiveStatus, debouncedQuery, searchPending, refresh, setPage])
 
   const openNewCustomerPanel = () => {
     setSelectedCustomer(null)
@@ -217,7 +218,7 @@ export default function CustomerManagementPage() {
 
           {loadError && <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 border-l-2 border-red-600 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800"><span>{loadError}</span><button type="button" onClick={() => setRefresh((current) => current + 1)} className="underline underline-offset-4 hover:text-red-950">Try again</button></div>}
 
-          <CustomerTable customers={customers} pagination={pagination} loading={loading} error={Boolean(loadError)} onPageChange={setPage} pageSize={limit} onLimitChange={setLimit} sortBy={sortBy} sortOrder={sortOrder} onSortChange={toggleSort} onEdit={openEditCustomerPanel} onArchive={(customer) => { setArchiveError(""); setCustomerToArchive(customer) }} onRestore={restoreCustomer} restoringId={restoringId} canEdit={canEdit} canDelete={canDelete} canAdd={canAdd} canViewAudit={canViewAudit} hasFilters={Boolean(query.trim() || paymentTerm || status !== "all")} onClearFilters={clearFilters} onAdd={openNewCustomerPanel} />
+          <CustomerTable customers={customers} pagination={pagination} loading={loading} error={Boolean(loadError)} onPageChange={setPage} pageSize={limit} onLimitChange={setLimit} sortBy={sortBy} sortOrder={sortOrder} onSortChange={toggleSort} onEdit={openEditCustomerPanel} onArchive={(customer) => { setArchiveError(""); setCustomerToArchive(customer) }} onRestore={restoreCustomer} restoringId={restoringId} canEdit={canEdit} canDelete={canDelete} canRestore={canRestore} canAdd={canAdd} canViewAudit={canViewAudit} hasFilters={Boolean(query.trim() || paymentTerm || (canViewAudit && status !== "all"))} onClearFilters={clearFilters} onAdd={openNewCustomerPanel} />
         </div>
       </main>
 

@@ -25,6 +25,7 @@ const adminUser = {
     "hr.department.add",
     "hr.department.edit",
     "hr.department.delete",
+    "audit.restore",
   ],
 }
 

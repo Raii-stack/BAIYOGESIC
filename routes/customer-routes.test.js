@@ -160,4 +160,31 @@ describe('routes/customer-routes ([S2-DEV-02a])', () => {
     expect(deleteConflict.status).toBe(409);
     expect(deleteConflict.body.error.message).toMatch(/active sales records/i);
   });
+
+  test('requires audit.restore + CRM view on restore routes (delete right alone returns 403)', async () => {
+    const app = makeApp();
+    const empCookie = authCookie(employeeId, 'employee');
+
+    pool.query
+      .mockResolvedValueOnce({
+        rows: [{ user_id: employeeId, empno: '00002', email: 'emp@hope.inc', role: 'employee', status: 'active', is_blocked: false, must_change_password: false, rights: ['customers.access', 'customers.delete'] }],
+      })
+      .mockResolvedValueOnce({
+        rows: [{ user_id: employeeId, empno: '00002', email: 'emp@hope.inc', role: 'employee', status: 'active', is_blocked: false, must_change_password: false, rights: ['customers.access', 'audit.restore'] }],
+      });
+
+    const denied = await request(app).post('/api/customers/C0001/restore').set('Cookie', empCookie);
+    expect(denied.status).toBe(403);
+
+    client.query.mockImplementation(async (sql) => {
+      if (typeof sql === 'string' && sql.includes('UPDATE public.customer') && sql.includes('SET is_deleted = false')) {
+        return { rows: [{ custno: 'C0001', custname: 'Acme', address: '1 Main', payterm: '30D', is_deleted: false, stamp: 'RES emp@hope.inc' }] };
+      }
+      return { rows: [] };
+    });
+
+    const allowed = await request(app).post('/api/customers/C0001/restore').set('Cookie', empCookie);
+    expect(allowed.status).toBe(200);
+    expect(allowed.body.data.customer.is_deleted).toBe(false);
+  });
 });

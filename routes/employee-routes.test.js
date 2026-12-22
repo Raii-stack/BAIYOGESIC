@@ -347,4 +347,48 @@ describe('routes/employee-routes ([S3-DEV-06])', () => {
     expect(superRes.status).toBe(200);
     expect(superRes.body.data.employees[0].salary).toBe('75000.00');
   });
+
+  test('requires audit.restore + HR view on employee, job, and department restore routes', async () => {
+    const app = makeApp();
+    const empCookie = authCookie(employeeId, 'employee');
+
+    pool.query
+      .mockResolvedValueOnce({
+        rows: [{ user_id: employeeId, empno: '00002', email: 'emp@hope.inc', role: 'employee', status: 'active', is_blocked: false, must_change_password: false, rights: ['hr.access', 'hr.employee.delete', 'hr.job.delete', 'hr.department.delete'] }],
+      })
+      .mockResolvedValueOnce({
+        rows: [{ user_id: employeeId, empno: '00002', email: 'emp@hope.inc', role: 'employee', status: 'active', is_blocked: false, must_change_password: false, rights: ['hr.access', 'audit.restore'] }],
+      })
+      .mockResolvedValueOnce({
+        rows: [{ user_id: employeeId, empno: '00002', email: 'emp@hope.inc', role: 'employee', status: 'active', is_blocked: false, must_change_password: false, rights: ['hr.access', 'audit.restore'] }],
+      })
+      .mockResolvedValueOnce({
+        rows: [{ user_id: employeeId, empno: '00002', email: 'emp@hope.inc', role: 'employee', status: 'active', is_blocked: false, must_change_password: false, rights: ['hr.access', 'audit.restore'] }],
+      });
+
+    expect((await request(app).post('/api/employees/00001/restore').set('Cookie', empCookie)).status).toBe(403);
+
+    client.query.mockImplementation(async (sql) => {
+      if (typeof sql === 'string' && sql.includes('FROM public.employee e LEFT JOIN public.app_user u')) {
+        return { rows: [{ empno: '00001', department: 'HRD', role: 'employee' }] };
+      }
+      if (typeof sql === 'string' && sql.includes('SELECT empno FROM public.employee WHERE empno = $1 AND is_deleted = true FOR UPDATE')) {
+        return { rows: [{ empno: '00001' }] };
+      }
+      if (typeof sql === 'string' && sql.includes('UPDATE public.employee SET is_deleted = false')) {
+        return { rows: [{ empno: '00001', is_deleted: false }] };
+      }
+      if (typeof sql === 'string' && sql.includes('UPDATE public.job SET is_deleted = false')) {
+        return { rows: [{ jobcode: 'DEV', jobdesc: 'Developer', is_deleted: false, stamp: 'RES' }] };
+      }
+      if (typeof sql === 'string' && sql.includes('UPDATE public.department SET is_deleted = false')) {
+        return { rows: [{ deptcode: 'IT', deptname: 'Info Tech', is_deleted: false, stamp: 'RES' }] };
+      }
+      return { rows: [] };
+    });
+
+    expect((await request(app).post('/api/employees/00001/restore').set('Cookie', empCookie)).status).toBe(200);
+    expect((await request(app).post('/api/jobs/DEV/restore').set('Cookie', empCookie)).status).toBe(200);
+    expect((await request(app).post('/api/departments/IT/restore').set('Cookie', empCookie)).status).toBe(200);
+  });
 });

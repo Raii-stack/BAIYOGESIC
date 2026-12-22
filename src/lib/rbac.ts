@@ -130,12 +130,17 @@ export function getAllowedReports(
   return allReports.filter((report) => hasRight(user, REPORT_RIGHT_MAP[report]))
 }
 
+export function canViewAuditAndRestore(user: AuthUser | null | undefined): boolean {
+  return hasRight(user, "audit.restore")
+}
+
 export function getCustomerPermissions(user: AuthUser | null | undefined) {
   const canAdd = hasRight(user, "customers.add")
   const canEdit = hasRight(user, "customers.edit")
   const canDelete = hasRight(user, "customers.delete")
-  const canViewAudit = isAdminRole(user?.role) || canDelete
-  return { canAdd, canEdit, canDelete, canViewAudit }
+  const canViewAudit = canViewAuditAndRestore(user)
+  const canRestore = canViewAudit && canAccessModule(user, "customers")
+  return { canAdd, canEdit, canDelete, canViewAudit, canRestore }
 }
 
 export function getProductPermissions(user: AuthUser | null | undefined) {
@@ -146,8 +151,9 @@ export function getProductPermissions(user: AuthUser | null | undefined) {
     "products.price.edit",
   ])
   const canDelete = hasAnyRight(user, ["products.delete", "products.price.delete"])
-  const canViewAudit = isAdminRole(user?.role) || canDelete
-  return { canAdd, canEdit, canDelete, canViewAudit }
+  const canViewAudit = canViewAuditAndRestore(user)
+  const canRestore = canViewAudit && canAccessModule(user, "products")
+  return { canAdd, canEdit, canDelete, canViewAudit, canRestore }
 }
 
 let currentActiveUser: AuthUser | null = null
@@ -267,7 +273,8 @@ export function getHrPermissions(user: AuthUser | null | undefined) {
   const canAddDepartment = hasRight(user, "hr.department.add")
   const canEditDepartment = hasRight(user, "hr.department.edit")
   const canDeleteDepartment = hasRight(user, "hr.department.delete")
-  const canViewAudit = isAdminRole(user?.role)
+  const canViewAudit = canViewAuditAndRestore(user)
+  const canRestore = canViewAudit && canAccessModule(user, "hr")
 
   return {
     canAddEmployee,
@@ -282,6 +289,7 @@ export function getHrPermissions(user: AuthUser | null | undefined) {
     canEditDepartment,
     canDeleteDepartment,
     canViewAudit,
+    canRestore,
   }
 }
 
@@ -289,7 +297,8 @@ export function getSalesPermissions(user: AuthUser | null | undefined) {
   const canAddSale = hasRight(user, "sales.add")
   const canEditSale = hasRight(user, "sales.edit")
   const canDeleteSale = hasRight(user, "sales.delete")
-  const canRestoreSale = hasAnyRight(user, ["sales.restore", "sales.delete"]) || isAdminRole(user?.role)
+  const canViewAudit = canViewAuditAndRestore(user)
+  const canRestoreSale = canViewAudit && canAccessModule(user, "sales")
   const canViewDetails = hasAnyRight(user, [
     "sales.details.view",
     "sales.details.add",
@@ -299,7 +308,6 @@ export function getSalesPermissions(user: AuthUser | null | undefined) {
   const canAddDetail = hasRight(user, "sales.details.add")
   const canEditDetail = hasRight(user, "sales.details.edit")
   const canDeleteDetail = hasRight(user, "sales.details.delete")
-  const canViewAudit = isAdminRole(user?.role) || canDeleteSale
 
   return {
     canAddSale,

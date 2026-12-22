@@ -2,6 +2,13 @@ const { requirePool } = require('../db');
 const { nextProductCode } = require('../lib/product-code');
 const { UNITS, validateProduct } = require('../lib/product-validation');
 const { asyncHandler } = require('../middleware/error-handler');
+const { canViewAuditStamp } = require('../middleware/permissions');
+
+function stripProductStamp(row, allowAudit) {
+  if (allowAudit || !row || typeof row !== 'object') return row;
+  const { stamp: _stamp, ...rest } = row;
+  return rest;
+}
 
 const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 100;
@@ -54,6 +61,10 @@ const listProducts = asyncHandler(async (req, res) => {
   }
   if (unit && !UNITS.has(unit)) throw requestError('Invalid unit filter', 400);
   if (!['all', 'active', 'archived'].includes(status)) throw requestError('Invalid status filter', 400);
+  const allowAudit = canViewAuditStamp(req.user);
+  if (status === 'archived' && !allowAudit) {
+    throw requestError('Insufficient permissions', 403);
+  }
 
   const filters = [];
   const values = [];
@@ -67,6 +78,9 @@ const listProducts = asyncHandler(async (req, res) => {
   }
   if (status !== 'all') {
     values.push(status === 'archived');
+    filters.push(`p.is_deleted = $${values.length}`);
+  } else if (!allowAudit) {
+    values.push(false);
     filters.push(`p.is_deleted = $${values.length}`);
   }
   const whereClause = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
@@ -104,7 +118,7 @@ const listProducts = asyncHandler(async (req, res) => {
     );
     total = countResult.rows[0].total;
   }
-  const products = productsResult.rows.map(({ _total, ...row }) => row);
+  const products = productsResult.rows.map(({ _total, ...row }) => stripProductStamp(row, allowAudit));
   res.json({
     success: true,
     data: {
@@ -115,12 +129,15 @@ const listProducts = asyncHandler(async (req, res) => {
 });
 
 const getPriceHistory = asyncHandler(async (req, res) => {
+  const allowAudit = canViewAuditStamp(req.user);
   const prodcode = String(req.params.prodcode || '').trim();
   const productResult = await requirePool().query(
     'SELECT is_deleted FROM public.product WHERE prodcode = $1',
     [prodcode]
   );
-  if (!productResult.rows.length) throw requestError('Product not found', 404);
+  if (!productResult.rows.length || (!allowAudit && productResult.rows[0].is_deleted)) {
+    throw requestError('Product not found', 404);
+  }
 
   const historyResult = await requirePool().query(
     `SELECT prodcode, effdate::text AS effdate, unitprice, unitprice AS price, is_deleted, stamp
@@ -129,12 +146,13 @@ const getPriceHistory = asyncHandler(async (req, res) => {
      ORDER BY effdate DESC`,
     [prodcode, productResult.rows[0].is_deleted]
   );
+  const prices = historyResult.rows.map((row) => stripProductStamp(row, allowAudit));
   res.json({
     success: true,
     data: {
       prodcode,
-      prices: historyResult.rows,
-      priceHistory: historyResult.rows
+      prices,
+      priceHistory: prices
     }
   });
 });
@@ -235,7 +253,7 @@ const addPriceHistory = asyncHandler(async (req, res) => {
     res.status(201).json({
       success: true,
       data: {
-        price: {
+        price: stripProductStamp({
           prodcode: newPriceRecord.prodcode,
           effdate: newPriceRecord.effdate,
           effectiveDate: newPriceRecord.effdate,
@@ -243,7 +261,7 @@ const addPriceHistory = asyncHandler(async (req, res) => {
           price: Number(newPriceRecord.unitprice),
           is_deleted: newPriceRecord.is_deleted,
           stamp: newPriceRecord.stamp
-        }
+        }, canViewAuditStamp(req.user))
       }
     });
   } catch (error) {
@@ -293,7 +311,7 @@ const createProduct = asyncHandler(async (req, res) => {
       );
       return { ...result.rows[0], ...priceResult.rows[0] };
     });
-    res.status(201).json({ success: true, data: { product } });
+    res.status(201).json({ success: true, data: { product: stripProductStamp(product, canViewAuditStamp(req.user)) } });
   } catch (error) {
     if (error.code === '23505') throw requestError('A product with that code already exists', 409);
     throw error;
@@ -349,7 +367,7 @@ const updateProduct = asyncHandler(async (req, res) => {
     return { ...result.rows[0], ...savedPrice };
   });
   if (!product) throw requestError('Product not found', 404);
-  res.json({ success: true, data: { product } });
+  res.json({ success: true, data: { product: stripProductStamp(product, canViewAuditStamp(req.user)) } });
 });
 
 const archiveProduct = asyncHandler(async (req, res) => {
@@ -389,7 +407,7 @@ const archiveProduct = asyncHandler(async (req, res) => {
     throw error;
   }
   if (!product) throw requestError('Product not found', 404);
-  res.json({ success: true, data: { product } });
+  res.json({ success: true, data: { product: stripProductStamp(product, canViewAuditStamp(req.user)) } });
 });
 
 const restoreProduct = asyncHandler(async (req, res) => {
@@ -415,7 +433,7 @@ const restoreProduct = asyncHandler(async (req, res) => {
     return result.rows[0];
   });
   if (!product) throw requestError('Product not found', 404);
-  res.json({ success: true, data: { product } });
+  res.json({ success: true, data: { product: stripProductStamp(product, canViewAuditStamp(req.user)) } });
 });
 
 module.exports = { listProducts, getPriceHistory, addPriceHistory, createProduct, updateProduct, archiveProduct, restoreProduct };

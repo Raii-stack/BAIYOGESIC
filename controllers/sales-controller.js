@@ -9,6 +9,7 @@ const {
   validateSalePayload
 } = require('../lib/sales-calculations');
 const { asyncHandler } = require('../middleware/error-handler');
+const { canViewAuditStamp } = require('../middleware/permissions');
 
 const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 200;
@@ -53,7 +54,7 @@ async function withAuditContext(username, callback) {
   }
 }
 
-function formatSaleEntity(header, lineRows = [], paymentRows = [], taxRate = 0) {
+function formatSaleEntity(header, lineRows = [], paymentRows = [], taxRate = 0, allowAudit = true) {
   const lines = lineRows.map((row) => {
     const quantity = roundCurrency(Number(row.quantity ?? 0));
     const unitPrice = roundCurrency(Number(row.unitprice ?? row.unitPrice ?? 0));
@@ -76,7 +77,7 @@ function formatSaleEntity(header, lineRows = [], paymentRows = [], taxRate = 0) 
       effdate: row.effdate || null,
       is_deleted: isDeleted,
       status: isDeleted ? 'Inactive' : 'Active',
-      stamp: row.stamp || ''
+      stamp: allowAudit ? (row.stamp || '') : ''
     };
   });
 
@@ -97,7 +98,7 @@ function formatSaleEntity(header, lineRows = [], paymentRows = [], taxRate = 0) 
       transno: row.transno,
       is_deleted: isDeleted,
       status: isDeleted ? 'Inactive' : 'Active',
-      stamp: row.stamp || ''
+      stamp: allowAudit ? (row.stamp || '') : ''
     };
   });
 
@@ -126,7 +127,7 @@ function formatSaleEntity(header, lineRows = [], paymentRows = [], taxRate = 0) 
     employeeName,
     is_deleted: isDeleted,
     status: isDeleted ? 'Inactive' : 'Active',
-    stamp: header.stamp || '',
+    stamp: allowAudit ? (header.stamp || '') : '',
     lines,
     lineItems: lines,
     payments: payments.filter((payment) => !payment.is_deleted),
@@ -134,7 +135,7 @@ function formatSaleEntity(header, lineRows = [], paymentRows = [], taxRate = 0) 
   };
 }
 
-async function hydrateSales(executor, headers, taxRate = 0) {
+async function hydrateSales(executor, headers, taxRate = 0, allowAudit = true) {
   if (!headers.length) return [];
   const transnos = headers.map((row) => row.transno);
 
@@ -195,12 +196,13 @@ async function hydrateSales(executor, headers, taxRate = 0) {
       header,
       linesByTransno.get(header.transno) || [],
       paymentsByTransno.get(header.transno) || [],
-      taxRate
+      taxRate,
+      allowAudit
     )
   );
 }
 
-async function fetchSingleSale(executor, transno, taxRate = 0) {
+async function fetchSingleSale(executor, transno, taxRate = 0, allowAudit = true) {
   const headerResult = await executor.query(
     `SELECT s.transno, s.salesdate::text AS salesdate, s.custno, s.empno, s.is_deleted, s.stamp,
             c.custname, e.firstname, e.lastname
@@ -211,11 +213,12 @@ async function fetchSingleSale(executor, transno, taxRate = 0) {
     [transno]
   );
   if (!headerResult.rows.length) return null;
-  const hydrated = await hydrateSales(executor, headerResult.rows, taxRate);
+  const hydrated = await hydrateSales(executor, headerResult.rows, taxRate, allowAudit);
   return hydrated[0] || null;
 }
 
 const listSales = asyncHandler(async (req, res) => {
+  const allowAudit = canViewAuditStamp(req.user);
   const page = positiveInteger(req.query.page, 1, Number.MAX_SAFE_INTEGER);
   const limit = positiveInteger(req.query.limit, DEFAULT_LIMIT, MAX_LIMIT);
   const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
@@ -223,6 +226,9 @@ const listSales = asyncHandler(async (req, res) => {
   const status = rawStatus === 'inactive' ? 'archived' : rawStatus;
   if (!['all', 'active', 'archived'].includes(status)) {
     throw requestError('Invalid status filter', 400);
+  }
+  if (!allowAudit && status === 'archived') {
+    throw requestError('Audit and restore permission required to view archived records', 403);
   }
 
   const filters = [];
@@ -239,6 +245,8 @@ const listSales = asyncHandler(async (req, res) => {
   if (status !== 'all') {
     values.push(status === 'archived');
     filters.push(`s.is_deleted = $${values.length}`);
+  } else if (!allowAudit) {
+    filters.push('s.is_deleted = false');
   }
 
   const custnoFilter = typeof req.query.custno === 'string' ? req.query.custno.trim() : '';
@@ -282,7 +290,7 @@ const listSales = asyncHandler(async (req, res) => {
   ]);
 
   const total = countResult.rows[0]?.total || 0;
-  const sales = await hydrateSales(pool, headersResult.rows);
+  const sales = await hydrateSales(pool, headersResult.rows, 0, allowAudit);
 
   res.json({
     success: true,
@@ -352,7 +360,10 @@ const getSalesCatalog = asyncHandler(async (req, res) => {
     });
   }
 
-  const products = productsResult.rows.map((row) => ({
+  const allowAudit = canViewAuditStamp(req.user);
+  const stripCatalogStamp = (rows) => allowAudit ? rows : rows.map(({ stamp: _stamp, ...rest }) => rest);
+
+  const products = stripCatalogStamp(productsResult.rows).map((row) => ({
     ...row,
     unitprice: row.unitprice !== null && row.unitprice !== undefined ? roundCurrency(Number(row.unitprice)) : null,
     priceHistory: pricesByProduct.get(row.prodcode) || []
@@ -361,8 +372,8 @@ const getSalesCatalog = asyncHandler(async (req, res) => {
   res.json({
     success: true,
     data: {
-      customers: customersResult.rows,
-      employees: employeesResult.rows,
+      customers: stripCatalogStamp(customersResult.rows),
+      employees: stripCatalogStamp(employeesResult.rows),
       products
     }
   });
@@ -417,11 +428,12 @@ const lookupProductPrice = asyncHandler(async (req, res) => {
 });
 
 const getSaleByTransno = asyncHandler(async (req, res) => {
+  const allowAudit = canViewAuditStamp(req.user);
   const transno = String(req.params.transno || '').trim();
   if (!transno) throw requestError('Transaction number is required', 400);
 
-  const sale = await fetchSingleSale(requirePool(), transno);
-  if (!sale) throw requestError('Sales transaction not found', 404);
+  const sale = await fetchSingleSale(requirePool(), transno, 0, allowAudit);
+  if (!sale || (!allowAudit && sale.is_deleted)) throw requestError('Sales transaction not found', 404);
 
   res.json({
     success: true,
@@ -530,7 +542,7 @@ const createSale = asyncHandler(async (req, res) => {
         );
       }
 
-      return fetchSingleSale(client, transno, taxRate);
+      return fetchSingleSale(client, transno, taxRate, canViewAuditStamp(req.user));
     });
 
     res.status(201).json({
@@ -575,8 +587,9 @@ const recordPayment = asyncHandler(async (req, res) => {
     ? String(req.body.orno ?? req.body.orNo).trim()
     : '';
 
+  const allowAudit = canViewAuditStamp(req.user);
   const result = await withAuditContext(req.user?.email || 'system', async (client) => {
-    const existingSale = await fetchSingleSale(client, transno);
+    const existingSale = await fetchSingleSale(client, transno, 0, allowAudit);
     if (!existingSale || existingSale.is_deleted) {
       throw requestError('Sales transaction not found', 404);
     }
@@ -598,7 +611,7 @@ const recordPayment = asyncHandler(async (req, res) => {
       [orno, rawPaydate, roundedAmount, paymentMethod, transno]
     );
 
-    const updatedSale = await fetchSingleSale(client, transno);
+    const updatedSale = await fetchSingleSale(client, transno, 0, allowAudit);
     const paymentRow = insertedPayment.rows[0];
     const dateStr = paymentRow.paydate ? String(paymentRow.paydate).slice(0, 10) : rawPaydate;
 
@@ -616,7 +629,7 @@ const recordPayment = asyncHandler(async (req, res) => {
         transno: paymentRow.transno,
         is_deleted: Boolean(paymentRow.is_deleted),
         status: paymentRow.is_deleted ? 'Inactive' : 'Active',
-        stamp: paymentRow.stamp || ''
+        stamp: allowAudit ? (paymentRow.stamp || '') : ''
       },
       sale: updatedSale
     };
@@ -654,8 +667,9 @@ const updatePayment = asyncHandler(async (req, res) => {
     throw requestError('Payment date must be a valid date in YYYY-MM-DD format', 400);
   }
 
+  const allowAudit = canViewAuditStamp(req.user);
   const result = await withAuditContext(req.user?.email || 'system', async (client) => {
-    const existingSale = await fetchSingleSale(client, transno);
+    const existingSale = await fetchSingleSale(client, transno, 0, allowAudit);
     if (!existingSale || existingSale.is_deleted) {
       throw requestError('Sales transaction not found', 404);
     }
@@ -683,7 +697,7 @@ const updatePayment = asyncHandler(async (req, res) => {
       throw requestError('Payment record not found', 404);
     }
 
-    const updatedSale = await fetchSingleSale(client, transno);
+    const updatedSale = await fetchSingleSale(client, transno, 0, allowAudit);
     const paymentRow = updatedPayment.rows[0];
     const dateStr = paymentRow.paydate ? String(paymentRow.paydate).slice(0, 10) : rawPaydate;
 
@@ -701,7 +715,7 @@ const updatePayment = asyncHandler(async (req, res) => {
         transno: paymentRow.transno,
         is_deleted: Boolean(paymentRow.is_deleted),
         status: paymentRow.is_deleted ? 'Inactive' : 'Active',
-        stamp: paymentRow.stamp || ''
+        stamp: allowAudit ? (paymentRow.stamp || '') : ''
       },
       sale: updatedSale
     };
@@ -733,7 +747,7 @@ const deletePayment = asyncHandler(async (req, res) => {
     if (!deleted.rows.length) {
       throw requestError('Payment record not found', 404);
     }
-    return fetchSingleSale(client, transno);
+    return fetchSingleSale(client, transno, 0, canViewAuditStamp(req.user));
   });
 
   res.json({
@@ -748,6 +762,7 @@ const deletePayment = asyncHandler(async (req, res) => {
 const archiveSale = asyncHandler(async (req, res) => {
   const transno = String(req.params.transno || '').trim();
   if (!transno) throw requestError('Transaction number is required', 400);
+  const allowAudit = canViewAuditStamp(req.user);
 
   let sale;
   try {
@@ -758,7 +773,7 @@ const archiveSale = asyncHandler(async (req, res) => {
       );
       if (!existing.rows.length) return null;
       if (existing.rows[0].is_deleted) {
-        return fetchSingleSale(client, transno);
+        return fetchSingleSale(client, transno, 0, allowAudit);
       }
 
       const activePayment = await client.query(
@@ -779,7 +794,7 @@ const archiveSale = asyncHandler(async (req, res) => {
         [transno]
       );
 
-      return fetchSingleSale(client, transno);
+      return fetchSingleSale(client, transno, 0, allowAudit);
     });
   } catch (error) {
     if (

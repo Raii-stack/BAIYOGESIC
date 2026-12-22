@@ -35,11 +35,15 @@ const {
   reReviewUser,
   deleteUserPermanently,
   listUsers,
+  listRolePresets,
+  updateRolePreset,
+  resetRolePreset,
 } = require('./user-controller');
 
 const superadmin = { sub: '00000000-0000-0000-0000-000000000001', role: 'superadmin', email: 'admin@hope.inc' };
 const admin = { sub: '00000000-0000-0000-0000-000000000002', role: 'admin', email: 'admin2@hope.inc' };
 const employee = { sub: '00000000-0000-0000-0000-000000000003', role: 'employee', email: 'emp@hope.inc' };
+const itAdmin = { sub: '00000000-0000-0000-0000-000000000004', role: 'it_admin', email: 'itadmin@hope.inc' };
 const targetUserId = '11111111-1111-1111-1111-111111111111';
 
 async function invoke(handler, extra = {}) {
@@ -202,4 +206,125 @@ test('listUsers allows filtering by disabled/rejected status', async () => {
 
   expect(error).toBeUndefined();
   expect(pool.query.mock.calls[0][0]).toContain("u.status = 'disabled'");
+});
+
+test('listRolePresets merges customized overrides from DB with defaults', async () => {
+  pool.query.mockResolvedValueOnce({
+    rows: [
+      {
+        preset_id: 'sales-employee',
+        department: 'Sales & CRM',
+        level: 'Employee',
+        label: 'Custom Sales Staff',
+        description: 'Custom desc',
+        rights: ['customers.access', 'audit.restore'],
+        updated_by: 'itadmin@hope.inc',
+        updated_at: '2026-11-10T00:00:00.000Z',
+      },
+    ],
+  });
+
+  const { body, error } = await invoke(listRolePresets, { user: admin });
+  expect(error).toBeUndefined();
+  const edited = body.data.presets.find((p) => p.id === 'sales-employee');
+  expect(edited.label).toBe('Custom Sales Staff');
+  expect(edited.rights).toContain('audit.restore');
+  expect(edited.isCustomized).toBe(true);
+  const untouched = body.data.presets.find((p) => p.id === 'hr-manager');
+  expect(untouched.isCustomized).toBe(false);
+  expect(untouched.rights).toContain('audit.restore');
+});
+
+test('updateRolePreset allows superadmin and it_admin, validates inputs, writes audit_log, and blocks admin/employee', async () => {
+  expect((await invoke(updateRolePreset, {
+    params: { presetId: 'sales-employee' },
+    body: { rights: ['customers.access'] },
+    user: admin,
+  })).error).toMatchObject({ statusCode: 403 });
+
+  expect((await invoke(updateRolePreset, {
+    params: { presetId: 'sales-employee' },
+    body: { rights: ['customers.access'] },
+    user: employee,
+  })).error).toMatchObject({ statusCode: 403 });
+
+  expect((await invoke(updateRolePreset, {
+    params: { presetId: 'unknown-preset' },
+    body: { rights: ['customers.access'] },
+    user: itAdmin,
+  })).error).toMatchObject({ statusCode: 404 });
+
+  client.query.mockImplementation(async (sql) => {
+    if (sql.includes('FROM public.app_right')) return { rows: [{ right_code: 'customers.access' }] };
+    return { rows: [] };
+  });
+  expect((await invoke(updateRolePreset, {
+    params: { presetId: 'sales-employee' },
+    body: { rights: ['customers.access', 'bogus.right'] },
+    user: superadmin,
+  })).error).toMatchObject({ statusCode: 400 });
+
+  client.query.mockImplementation(async (sql) => {
+    if (sql.includes('FROM public.app_right')) {
+      return { rows: [{ right_code: 'customers.access' }, { right_code: 'audit.restore' }] };
+    }
+    if (sql.includes('FROM public.app_role_preset')) {
+      return {
+        rows: [
+          {
+            preset_id: 'sales-employee',
+            department: 'Sales & CRM',
+            level: 'Employee',
+            label: 'Sales Team — Audit Enabled',
+            description: 'Updated',
+            rights: ['customers.access', 'audit.restore'],
+          },
+        ],
+      };
+    }
+    return { rows: [] };
+  });
+
+  const ok = await invoke(updateRolePreset, {
+    params: { presetId: 'sales-employee' },
+    body: { label: 'Sales Team — Audit Enabled', description: 'Updated', rights: ['customers.access', 'audit.restore'] },
+    user: itAdmin,
+  });
+  expect(ok.error).toBeUndefined();
+  expect(ok.body.data.preset.isCustomized).toBe(true);
+  expect(ok.body.data.preset.rights).toEqual(['customers.access', 'audit.restore']);
+  expect(client.query.mock.calls.some(([sql]) => sql.includes('INSERT INTO public.app_role_preset'))).toBe(true);
+  expect(client.query.mock.calls.some(([sql]) => sql.includes('INSERT INTO public.audit_log') && sql.includes('app_role_preset'))).toBe(true);
+});
+
+test('resetRolePreset restores factory defaults for superadmin/it_admin and logs audit entry', async () => {
+  expect((await invoke(resetRolePreset, {
+    params: { presetId: 'sales-employee' },
+    user: admin,
+  })).error).toMatchObject({ statusCode: 403 });
+
+  client.query.mockImplementation(async (sql) => {
+    if (sql.includes('WHERE preset_id = $1')) {
+      return {
+        rows: [
+          {
+            preset_id: 'sales-employee',
+            label: 'Custom Label',
+            description: 'Custom Desc',
+            rights: ['customers.access', 'audit.restore'],
+          },
+        ],
+      };
+    }
+    return { rows: [] };
+  });
+  const ok = await invoke(resetRolePreset, {
+    params: { presetId: 'sales-employee' },
+    user: superadmin,
+  });
+  expect(ok.error).toBeUndefined();
+  expect(ok.body.data.preset.isCustomized).toBe(false);
+  expect(ok.body.data.preset.rights).not.toContain('audit.restore');
+  expect(client.query.mock.calls.some(([sql]) => sql.includes('INSERT INTO public.app_role_preset'))).toBe(true);
+  expect(client.query.mock.calls.some(([sql]) => sql.includes('INSERT INTO public.audit_log') && sql.includes('app_role_preset'))).toBe(true);
 });

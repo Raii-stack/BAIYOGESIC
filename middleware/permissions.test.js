@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, test, vi } from 'vitest';
-import { requirePermission, isSuperAdminRole, isAdminOrSuperAdmin } from './permissions';
+import { requirePermission, isSuperAdminRole, isAdminOrSuperAdmin, canViewAuditStamp } from './permissions';
 
 function invokePerm(user, moduleName, action) {
   const req = { user };
@@ -39,9 +39,37 @@ describe('middleware/permissions ([S3-DEV-08])', () => {
     expect(invokePerm(itAdmin, 'Sales', 'view').allowed).toBe(false);
   });
 
-  test('enforces sales restore rights and distinguishes admin vs superadmin helpers', () => {
-    expect(invokePerm({ role: 'employee', rights: ['sales.restore'] }, 'Sales', 'restore').allowed).toBe(true);
-    expect(invokePerm({ role: 'employee', rights: ['sales.access'] }, 'Sales', 'restore').allowed).toBe(false);
+  test('enforces audit.restore + module view across CRM, Inventory, HR, and Sales', () => {
+    expect(invokePerm({ role: 'employee', rights: ['sales.access', 'audit.restore'] }, 'Sales', 'restore').allowed).toBe(true);
+    expect(invokePerm({ role: 'employee', rights: ['customers.access', 'audit.restore'] }, 'CRM', 'restore').allowed).toBe(true);
+    expect(invokePerm({ role: 'employee', rights: ['products.access', 'audit.restore'] }, 'Inventory', 'restore').allowed).toBe(true);
+    expect(invokePerm({ role: 'employee', rights: ['hr.access', 'audit.restore'] }, 'HR', 'restore').allowed).toBe(true);
+
+    // Delete right alone never grants restore
+    expect(invokePerm({ role: 'employee', rights: ['sales.access', 'sales.delete'] }, 'Sales', 'restore').allowed).toBe(false);
+    expect(invokePerm({ role: 'employee', rights: ['customers.delete'] }, 'CRM', 'restore').allowed).toBe(false);
+    expect(invokePerm({ role: 'employee', rights: ['products.delete'] }, 'Inventory', 'restore').allowed).toBe(false);
+    expect(invokePerm({ role: 'employee', rights: ['hr.employee.delete'] }, 'HR', 'restore').allowed).toBe(false);
+
+    // audit.restore alone never grants restore in another module
+    expect(invokePerm({ role: 'employee', rights: ['audit.restore', 'customers.access'] }, 'Sales', 'restore').allowed).toBe(false);
+    expect(invokePerm({ role: 'employee', rights: ['audit.restore'] }, 'HR', 'restore').allowed).toBe(false);
+
+    // Granular admin without audit.restore is blocked; with audit.restore + view is allowed
+    expect(invokePerm({ role: 'admin', rights: ['sales.access', 'sales.delete'] }, 'Sales', 'restore').allowed).toBe(false);
+    expect(invokePerm({ role: 'admin', rights: ['sales.access', 'audit.restore'] }, 'Sales', 'restore').allowed).toBe(true);
+    expect(invokePerm({ role: 'admin' }, 'Sales', 'restore').allowed).toBe(true);
+    expect(invokePerm({ role: 'superadmin' }, 'HR', 'restore').allowed).toBe(true);
+
+    // canViewAuditStamp across roles
+    expect(canViewAuditStamp({ role: 'superadmin' })).toBe(true);
+    expect(canViewAuditStamp({ role: 'administrator' })).toBe(true);
+    expect(canViewAuditStamp({ role: 'admin' })).toBe(true);
+    expect(canViewAuditStamp({ role: 'admin', rights: ['sales.delete'] })).toBe(false);
+    expect(canViewAuditStamp({ role: 'admin', rights: ['sales.access', 'audit.restore'] })).toBe(true);
+    expect(canViewAuditStamp({ role: 'it_admin' })).toBe(false);
+    expect(canViewAuditStamp({ role: 'employee', rights: ['customers.delete'] })).toBe(false);
+    expect(canViewAuditStamp({ role: 'employee', rights: ['audit.restore'] })).toBe(true);
 
     expect(isSuperAdminRole('superadmin')).toBe(true);
     expect(isSuperAdminRole('administrator')).toBe(true);

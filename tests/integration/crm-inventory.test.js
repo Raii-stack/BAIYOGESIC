@@ -57,7 +57,7 @@ describe('Product edit response', () => {
       return { rows: [] };
     });
     const res = { json: vi.fn() };
-    await updateProduct({ params: { prodcode: 'PX0001' }, body: { description: 'Updated product', unit: 'ea', unitprice }, user: { email: 'admin@hope.inc' } }, res, (error) => { throw error; });
+    await updateProduct({ params: { prodcode: 'PX0001' }, body: { description: 'Updated product', unit: 'ea', unitprice }, user: { email: 'admin@hope.inc', role: 'admin' } }, res, (error) => { throw error; });
     expect(res.json).toHaveBeenCalledWith({ success: true, data: { product: {
       prodcode: 'PX0001', description: 'Updated product', unit: 'ea', is_deleted: false, stamp: 'EDIT admin',
       unitprice: '25.00' === previousPrice ? previousPrice : '25',
@@ -705,7 +705,7 @@ describe('[S2-TST-01] Customer Pagination, Filtering, Search, and Permission Ver
         return { rows: [] };
       });
 
-      const req = { query: {} };
+      const req = { query: {}, user: { email: 'admin@hope.inc', role: 'admin' } };
       let responseBody = null;
       let statusCode = 200;
       const res = {
@@ -856,15 +856,15 @@ describe('[S2-TST-01] Customer Pagination, Filtering, Search, and Permission Ver
       const res = { json: vi.fn() };
 
       // status = active -> is_deleted = false
-      await listCustomers({ query: { status: 'active' } }, res, (err) => { if (err) throw err; });
+      await listCustomers({ query: { status: 'active' }, user: { email: 'admin@hope.inc', role: 'admin' } }, res, (err) => { if (err) throw err; });
       expect(lastParams).toEqual([false, 25, 0]);
 
       // status = archived -> is_deleted = true
-      await listCustomers({ query: { status: 'archived' } }, res, (err) => { if (err) throw err; });
+      await listCustomers({ query: { status: 'archived' }, user: { email: 'admin@hope.inc', role: 'admin' } }, res, (err) => { if (err) throw err; });
       expect(lastParams).toEqual([true, 25, 0]);
 
       // status = all -> no is_deleted filter
-      await listCustomers({ query: { status: 'all' } }, res, (err) => { if (err) throw err; });
+      await listCustomers({ query: { status: 'all' }, user: { email: 'admin@hope.inc', role: 'admin' } }, res, (err) => { if (err) throw err; });
       expect(lastParams).toEqual([25, 0]);
     });
 
@@ -1144,7 +1144,7 @@ describe('[S2-TST-02] Product Pagination, Search, Filtering, and Price History V
         return { rows: [] };
       });
 
-      const req = { query: {} };
+      const req = { query: {}, user: { email: 'admin@hope.inc', role: 'admin' } };
       let responseBody = null;
       let statusCode = 200;
       const res = {
@@ -1176,7 +1176,7 @@ describe('[S2-TST-02] Product Pagination, Search, Filtering, and Price History V
         return { rows: [] };
       });
 
-      const req = { query: { page: '3', limit: '15' } };
+      const req = { query: { page: '3', limit: '15' }, user: { email: 'admin@hope.inc', role: 'admin' } };
       let responseBody = null;
       const res = { json: (data) => { responseBody = data; return res; } };
 
@@ -1231,7 +1231,7 @@ describe('[S2-TST-02] Product Pagination, Search, Filtering, and Price History V
         };
       });
 
-      const req = { query: { search: 'Laser' } };
+      const req = { query: { search: 'Laser' }, user: { email: 'admin@hope.inc', role: 'admin' } };
       let responseBody = null;
       const res = { json: (data) => { responseBody = data; return res; } };
 
@@ -1264,7 +1264,7 @@ describe('[S2-TST-02] Product Pagination, Search, Filtering, and Price History V
         return { rows: [sampleProduct(1, { unit: 'pkg', _total: 1 })] };
       });
 
-      const req = { query: { unit: 'pkg' } };
+      const req = { query: { unit: 'pkg' }, user: { email: 'admin@hope.inc', role: 'admin' } };
       let responseBody = null;
       const res = { json: (data) => { responseBody = data; return res; } };
 
@@ -1283,13 +1283,13 @@ describe('[S2-TST-02] Product Pagination, Search, Filtering, and Price History V
       });
       const res = { json: vi.fn() };
 
-      await listProducts({ query: { status: 'active' } }, res, (err) => { if (err) throw err; });
+      await listProducts({ query: { status: 'active' }, user: { email: 'admin@hope.inc', role: 'admin' } }, res, (err) => { if (err) throw err; });
       expect(lastParams).toEqual([false, 25, 0]);
 
-      await listProducts({ query: { status: 'archived' } }, res, (err) => { if (err) throw err; });
+      await listProducts({ query: { status: 'archived' }, user: { email: 'admin@hope.inc', role: 'admin' } }, res, (err) => { if (err) throw err; });
       expect(lastParams).toEqual([true, 25, 0]);
 
-      await listProducts({ query: { status: 'all' } }, res, (err) => { if (err) throw err; });
+      await listProducts({ query: { status: 'all' }, user: { email: 'admin@hope.inc', role: 'admin' } }, res, (err) => { if (err) throw err; });
       expect(lastParams).toEqual([25, 0]);
     });
 
@@ -1320,7 +1320,7 @@ describe('[S2-TST-02] Product Pagination, Search, Filtering, and Price History V
         };
       });
 
-      const req = { query: {} };
+      const req = { query: {}, user: { email: 'admin@hope.inc', role: 'admin' } };
       let responseBody = null;
       const res = { json: (data) => { responseBody = data; return res; } };
 

@@ -22,12 +22,13 @@ export default function InventoryPage() {
   const [, setSearchParams] = useSearchParams()
   const { user } = useAuth()
   const { searchParams, page, limit, sortBy, sortOrder, setPage, setLimit, toggleSort } = useDirectoryTableQuery(PRODUCT_SORTS, "description")
-  const { canAdd, canEdit, canDelete, canViewAudit } = getProductPermissions(user)
+  const { canAdd, canEdit, canDelete, canViewAudit, canRestore } = getProductPermissions(user)
   const [query, setQuery] = useState(() => searchParams.get("search") || "")
   const debouncedQuery = useDebouncedValue(query.trim())
   const searchPending = query.trim() !== debouncedQuery
   const [unit, setUnit] = useState<UnitType | "">("")
   const [status, setStatus] = useState<"all" | "active" | "archived">("all")
+  const effectiveStatus = !canViewAudit && status === "archived" ? "all" : status
   const [products, setProducts] = useState<Product[]>([])
   const [pagination, setPagination] = useState<ProductPagination>(() => emptyPagination(limit))
   const [loading, setLoading] = useState(true)
@@ -72,7 +73,7 @@ export default function InventoryPage() {
     setLoadError("")
     const load = async () => {
       try {
-        const result = await productApi.list({ page, limit, search: debouncedQuery, unit, status, sortBy, sortOrder }, controller.signal)
+        const result = await productApi.list({ page, limit, search: debouncedQuery, unit, status: effectiveStatus, sortBy, sortOrder }, controller.signal)
         if (controller.signal.aborted) return
         if (page > Math.max(1, result.pagination.totalPages)) {
           setPage(Math.max(1, result.pagination.totalPages))
@@ -92,7 +93,7 @@ export default function InventoryPage() {
     }
     void load()
     return () => controller.abort()
-  }, [page, limit, sortBy, sortOrder, unit, status, debouncedQuery, searchPending, refresh, setPage])
+  }, [page, limit, sortBy, sortOrder, unit, effectiveStatus, debouncedQuery, searchPending, refresh, setPage])
 
   const showNotice = (message: string) => setNotice((current) => ({ id: (current?.id ?? 0) + 1, message }))
 
@@ -213,7 +214,7 @@ export default function InventoryPage() {
           </section>
 
           {loadError && <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 border-l-2 border-red-600 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800"><span>{loadError}</span><button type="button" onClick={() => setRefresh((current) => current + 1)} className="underline underline-offset-4 hover:text-red-950">Try again</button></div>}
-          <ProductTable key={`${page}-${limit}-${sortBy}-${sortOrder}-${unit}-${status}-${refresh}`} products={products} pagination={pagination} loading={loading} error={Boolean(loadError)} onPageChange={setPage} pageSize={limit} onLimitChange={setLimit} sortBy={sortBy} sortOrder={sortOrder} onSortChange={toggleSort} onEdit={(product) => { setSelectedProduct(product); setPanelOpen(true) }} onArchive={(product) => { setArchiveError(""); setProductToArchive(product) }} onRestore={restoreProduct} restoringCode={restoringCode} canEdit={canEdit} canDelete={canDelete} canAdd={canAdd} canViewAudit={canViewAudit} hasFilters={Boolean(query.trim() || unit || status !== "all")} onClearFilters={clearFilters} onAdd={openNewProductPanel} onViewPrices={(product) => setPriceModalProduct(product)} />
+          <ProductTable key={`${page}-${limit}-${sortBy}-${sortOrder}-${unit}-${effectiveStatus}-${refresh}`} products={products} pagination={pagination} loading={loading} error={Boolean(loadError)} onPageChange={setPage} pageSize={limit} onLimitChange={setLimit} sortBy={sortBy} sortOrder={sortOrder} onSortChange={toggleSort} onEdit={(product) => { setSelectedProduct(product); setPanelOpen(true) }} onArchive={(product) => { setArchiveError(""); setProductToArchive(product) }} onRestore={restoreProduct} restoringCode={restoringCode} canEdit={canEdit} canDelete={canDelete} canRestore={canRestore} canAdd={canAdd} canViewAudit={canViewAudit} hasFilters={Boolean(query.trim() || unit || (canViewAudit && status !== "all"))} onClearFilters={clearFilters} onAdd={openNewProductPanel} onViewPrices={(product) => setPriceModalProduct(product)} />
         </div>
       </main>
 

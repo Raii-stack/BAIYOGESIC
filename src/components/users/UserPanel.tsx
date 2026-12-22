@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react"
 
 import type { UserCreateInput, UserUpdateInput } from "../../lib/user-api"
 import { departmentPermissionPresets, userRoleLabels } from "../../lib/users"
-import type { AvailableEmployee, SystemUser, UserRole } from "../../types/user"
+import type { AvailableEmployee, DepartmentPermissionPreset, SystemUser, UserRole } from "../../types/user"
 import { DashboardIcon } from "../dashboard/DashboardComponents"
 
 type UserPanelProps = {
@@ -10,6 +10,7 @@ type UserPanelProps = {
   open: boolean
   isSuperAdmin: boolean
   isItAdmin?: boolean
+  presets?: DepartmentPermissionPreset[]
   currentUserId: string
   availableEmployees: AvailableEmployee[]
   onClose: () => void
@@ -47,6 +48,7 @@ export default function UserPanel({
   open,
   isSuperAdmin,
   isItAdmin = false,
+  presets = departmentPermissionPresets,
   currentUserId,
   availableEmployees,
   onClose,
@@ -154,7 +156,7 @@ export default function UserPanel({
     setSaving(true)
     setSaveError("")
     try {
-      const selectedPreset = departmentPermissionPresets.find((p) => p.id === presetId)
+      const selectedPreset = presets.find((p) => p.id === presetId)
       if (user) {
         await onUpdate(user.userId, {
           firstName: trimmedFirst,
@@ -410,7 +412,7 @@ export default function UserPanel({
                     className="workspace-control"
                   >
                     <option value="">Default Employee (Read-Only Modules)</option>
-                    {departmentPermissionPresets.map((preset) => (
+                    {presets.map((preset) => (
                       <option key={preset.id} value={preset.id}>
                         {preset.label}
                       </option>

@@ -1,6 +1,13 @@
 const { requirePool } = require('../db');
 const { nextCustomerId } = require('../lib/customer-id');
 const { asyncHandler } = require('../middleware/error-handler');
+const { canViewAuditStamp } = require('../middleware/permissions');
+
+function stripCustomerStamp(row, allowAudit) {
+  if (!row || allowAudit) return row;
+  const { stamp: _stamp, ...rest } = row;
+  return rest;
+}
 
 const PAYMENT_TERMS = new Set(['COD', '30D', '45D', '60D']);
 const DEFAULT_PAGE = 1;
@@ -76,6 +83,7 @@ async function withAuditContext(username, callback) {
 }
 
 const listCustomers = asyncHandler(async (req, res) => {
+  const allowAudit = canViewAuditStamp(req.user);
   const page = parsePositiveInteger(req.query.page, DEFAULT_PAGE);
   const limit = parsePositiveInteger(req.query.limit, DEFAULT_LIMIT, MAX_LIMIT);
   const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
@@ -97,6 +105,9 @@ const listCustomers = asyncHandler(async (req, res) => {
   if (!['all', 'active', 'archived'].includes(status)) {
     throw requestError('status must be all, active, or archived', 400);
   }
+  if (!allowAudit && status === 'archived') {
+    throw requestError('Audit and restore permission required to view archived records', 403);
+  }
   const offset = (page - 1) * limit;
   const values = [];
   const filters = [];
@@ -112,6 +123,8 @@ const listCustomers = asyncHandler(async (req, res) => {
   if (status !== 'all') {
     values.push(status === 'archived');
     filters.push(`is_deleted = $${values.length}`);
+  } else if (!allowAudit) {
+    filters.push('is_deleted = false');
   }
 
   const filterValues = [...values];
@@ -141,7 +154,7 @@ const listCustomers = asyncHandler(async (req, res) => {
     );
     total = countResult.rows[0].total;
   }
-  const customers = result.rows.map(({ _total, ...row }) => row);
+  const customers = result.rows.map(({ _total, ...row }) => stripCustomerStamp(row, allowAudit));
 
   res.json({
     success: true,
@@ -199,7 +212,7 @@ const createCustomer = asyncHandler(async (req, res) => {
     throw error;
   }
 
-  res.status(201).json({ success: true, data: { customer } });
+  res.status(201).json({ success: true, data: { customer: stripCustomerStamp(customer, canViewAuditStamp(req.user)) } });
 });
 
 const updateCustomer = asyncHandler(async (req, res) => {
@@ -240,7 +253,7 @@ const updateCustomer = asyncHandler(async (req, res) => {
     throw requestError('Customer not found', 404);
   }
 
-  res.json({ success: true, data: { customer } });
+  res.json({ success: true, data: { customer: stripCustomerStamp(customer, canViewAuditStamp(req.user)) } });
 });
 
 const deleteCustomer = asyncHandler(async (req, res) => {
@@ -280,7 +293,7 @@ const deleteCustomer = asyncHandler(async (req, res) => {
       throw requestError('Customer not found', 404);
     }
 
-    res.json({ success: true, data: { customer } });
+    res.json({ success: true, data: { customer: stripCustomerStamp(customer, canViewAuditStamp(req.user)) } });
   } catch (error) {
     if (error.code === 'P0001' && /Cannot delete customer row: \d+ active related record\(s\) still exist\./i.test(error.message || '')) {
       throw requestError('Cannot archive customer while active sales records exist.', 409);
@@ -311,7 +324,7 @@ const restoreCustomer = asyncHandler(async (req, res) => {
     throw requestError('Customer not found', 404);
   }
 
-  res.json({ success: true, data: { customer } });
+  res.json({ success: true, data: { customer: stripCustomerStamp(customer, canViewAuditStamp(req.user)) } });
 });
 
 module.exports = {
